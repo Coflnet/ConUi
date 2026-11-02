@@ -1,5 +1,3 @@
-using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Cassandra;
 using CassandraSession = Cassandra.ISession;
@@ -10,8 +8,8 @@ namespace RelationshipManager.Api.Data;
 /// Builds the Cassandra session from the "CASSANDRA" configuration section, mirroring the
 /// connection handling Coflnet's other services use (see CoflnetCore/Cassandra/CassandraServiceExtensions.cs):
 /// connect without a default keyspace, create the keyspace with the configured replication if it
-/// does not exist yet, then switch to it. Optional client-certificate TLS is used when
-/// CASSANDRA__X509Certificate_PATHS is set, which production requires for Scylla.
+/// does not exist yet, then switch to it. Client-certificate TLS, which production requires for Scylla,
+/// is selected by <see cref="CassandraTlsConfiguration"/> (PFX files when CASSANDRA__X509Certificate_PATHS is set).
 /// </summary>
 public class CassandraConnection : ICassandraConnection
 {
@@ -51,29 +49,9 @@ public class CassandraConnection : ICassandraConnection
             .WithCredentials(section["USER"], section["PASSWORD"])
             .WithDefaultKeyspace(keyspace);
 
-        var certificatePaths = section["X509Certificate_PATHS"];
-        if (!string.IsNullOrEmpty(certificatePaths))
-        {
-            var password = section["X509Certificate_PASSWORD"]
-                ?? throw new InvalidOperationException("CASSANDRA:X509Certificate_PASSWORD must be set if CASSANDRA:X509Certificate_PATHS is set.");
-            CustomRootCaCertificateValidator? certificateValidator = null;
-            var validationCertificatePath = section["X509Certificate_VALIDATION_PATH"];
-            if (!string.IsNullOrEmpty(validationCertificatePath))
-            {
-                certificateValidator = new CustomRootCaCertificateValidator(new X509Certificate2(validationCertificatePath, password));
-            }
-
-            var sslOptions = new SSLOptions(
-                SslProtocols.Tls12,
-                false,
-                (sender, certificate, chain, errors) => certificate != null && chain != null && (certificateValidator?.Validate(certificate, chain, errors) ?? true)
-            ).SetCertificateCollection(new X509Certificate2Collection(certificatePaths.Split(',').Select(p => new X509Certificate2(p, password)).ToArray()));
-            var tlsServerName = section["TLS_SERVER_NAME"];
-            if (!string.IsNullOrWhiteSpace(tlsServerName))
-                sslOptions.SetHostNameResolver(_ => tlsServerName);
+        var sslOptions = CassandraTlsConfiguration.CreateSslOptions(section, logger);
+        if (sslOptions != null)
             builder.WithSSL(sslOptions);
-            logger.LogInformation("Using Cassandra client certificate TLS");
-        }
 
         var cluster = builder.Build();
         // Connect without a default keyspace first so keyspace creation works against an empty database.
