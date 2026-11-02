@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Cassandra;
+using RelationshipManager.Api.Services;
 using CassandraSession = Cassandra.ISession;
 
 namespace RelationshipManager.Api.Data;
@@ -20,7 +21,9 @@ public class CassandraConnection : ICassandraConnection
     public CassandraConnection(IConfiguration config, ILogger<CassandraConnection> logger)
     {
         _logger = logger;
-        _session = new Lazy<CassandraSession>(() => Connect(config, logger), LazyThreadSafetyMode.ExecutionAndPublication);
+        // ExecutionAndPublication caches a failure: the connect (and its log line) runs once and the pod stays unready
+        // until restarted, instead of every request re-running a blocking connect against a broken configuration.
+        _session = new Lazy<CassandraSession>(() => ConnectOrLogFailure(config, logger), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     public CassandraSession Session => _session.Value;
@@ -30,6 +33,20 @@ public class CassandraConnection : ICassandraConnection
         // system.local always exists and requires no keyspace, so this proves connectivity
         // without depending on our own schema being present yet.
         await Session.ExecuteAsync(new SimpleStatement("SELECT now() FROM system.local"));
+    }
+
+    private static CassandraSession ConnectOrLogFailure(IConfiguration config, ILogger logger)
+    {
+        try
+        {
+            return Connect(config, logger);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("Cassandra connection failed ({Failure}); the failure is cached, so /health/ready stays 503 until the pod restarts.",
+                ExceptionDescription.Describe(ex));
+            throw;
+        }
     }
 
     private static CassandraSession Connect(IConfiguration config, ILogger logger)

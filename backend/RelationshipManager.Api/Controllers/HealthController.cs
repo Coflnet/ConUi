@@ -18,12 +18,14 @@ public class HealthController : ControllerBase
     private readonly ICassandraConnection _cassandra;
     private readonly IS3Service _s3;
     private readonly ITranscriptionService _transcription;
+    private readonly ReadinessFailureLog _failureLog;
 
-    public HealthController(ICassandraConnection cassandra, IS3Service s3, ITranscriptionService transcription)
+    public HealthController(ICassandraConnection cassandra, IS3Service s3, ITranscriptionService transcription, ReadinessFailureLog failureLog)
     {
         _cassandra = cassandra;
         _s3 = s3;
         _transcription = transcription;
+        _failureLog = failureLog;
     }
 
     /// <summary>Liveness: always OK, never touches Cassandra/S3/transcription.</summary>
@@ -32,22 +34,13 @@ public class HealthController : ControllerBase
 
     /// <summary>
     /// Readiness: checks Cassandra answers a trivial query, and reports whether S3 is configured.
-    /// Never reveals hosts or credentials - only booleans. 503 when Cassandra is unavailable.
+    /// Never reveals hosts or credentials - only booleans. 503 when Cassandra is unavailable; the cause
+    /// is logged (rate-limited) so a pod that stays unready explains why.
     /// </summary>
     [HttpGet("ready")]
     public async Task<IActionResult> Ready()
     {
-        bool cassandraOk;
-        try
-        {
-            await _cassandra.PingAsync(HttpContext.RequestAborted);
-            cassandraOk = true;
-        }
-        catch
-        {
-            cassandraOk = false;
-        }
-
+        var cassandraOk = await CassandraReachable();
         var status = new ReadinessStatus
         {
             Cassandra = cassandraOk,
@@ -56,5 +49,20 @@ public class HealthController : ControllerBase
         };
 
         return cassandraOk ? Ok(status) : StatusCode(StatusCodes.Status503ServiceUnavailable, status);
+    }
+
+    private async Task<bool> CassandraReachable()
+    {
+        try
+        {
+            await _cassandra.PingAsync(HttpContext.RequestAborted);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (!HttpContext.RequestAborted.IsCancellationRequested)
+                _failureLog.CassandraUnavailable(ex);
+            return false;
+        }
     }
 }

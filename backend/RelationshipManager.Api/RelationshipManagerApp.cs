@@ -128,6 +128,7 @@ public static class RelationshipManagerApp
         builder.Services.TryAddSingleton<PerUserConcurrencyLimiter>();
         builder.Services.TryAddSingleton<IAnonymousQuotaStore, CassandraAnonymousQuotaStore>();
         builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.TryAddSingleton<ReadinessFailureLog>();
         builder.Services.TryAddSingleton<AnonymousRecordingQuota>();
         builder.Services.TryAddSingleton<TrainingSampleQuota>();
 
