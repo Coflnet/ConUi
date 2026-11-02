@@ -9,7 +9,8 @@ namespace RelationshipManager.Api.Data;
 /// connection handling Coflnet's other services use (see CoflnetCore/Cassandra/CassandraServiceExtensions.cs):
 /// connect without a default keyspace, create the keyspace with the configured replication if it
 /// does not exist yet, then switch to it. Client-certificate TLS, which production requires for Scylla,
-/// is selected by <see cref="CassandraTlsConfiguration"/> (PFX files when CASSANDRA__X509Certificate_PATHS is set).
+/// is selected by <see cref="CassandraTlsConfiguration"/>: PEM files when CASSANDRA:TLS is set, otherwise
+/// PFX files when CASSANDRA:X509Certificate_PATHS is set.
 /// </summary>
 public class CassandraConnection : ICassandraConnection
 {

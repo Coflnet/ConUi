@@ -6,19 +6,36 @@ namespace RelationshipManager.Api.Data;
 
 /// <summary>
 /// Chooses the TLS settings for the Cassandra/Scylla connection from the "CASSANDRA" configuration section:
-/// a PFX client certificate when CASSANDRA:X509Certificate_PATHS is set, otherwise no TLS.
+/// <list type="number">
+/// <item>CASSANDRA:TLS present: per-service PEM client certificate with strict server validation (<see cref="CassandraPemTls"/>).
+/// It takes precedence over any PFX keys still present in the OpenBao-provided configuration file.</item>
+/// <item>Otherwise CASSANDRA:X509Certificate_PATHS set: the previous PFX client certificate handling, unchanged.</item>
+/// <item>Otherwise no TLS.</item>
+/// </list>
 /// </summary>
 public static class CassandraTlsConfiguration
 {
-    public static SSLOptions? CreateSslOptions(IConfiguration cassandra, ILogger logger)
+    public static SSLOptions? CreateSslOptions(IConfiguration cassandra, ILogger logger,
+        Action<X509Certificate2Collection>? registerIntermediates = null)
     {
+        var pemTls = cassandra.GetSection("TLS");
+        if (pemTls.Exists())
+            return CreatePemOptions(pemTls, logger, registerIntermediates);
         var certificatePaths = cassandra["X509Certificate_PATHS"];
         if (string.IsNullOrEmpty(certificatePaths))
             return null;
         return CreatePfxOptions(cassandra, certificatePaths, logger);
     }
 
-    // Moved unchanged from CassandraConnection.Connect.
+    private static SSLOptions CreatePemOptions(IConfiguration tls, ILogger logger,
+        Action<X509Certificate2Collection>? registerIntermediates)
+    {
+        var options = CassandraPemTls.CreateSslOptions(tls, logger, registerIntermediates);
+        logger.LogInformation("Using Cassandra PEM client certificate TLS with server name {ServerName}", tls["SERVER_NAME"]);
+        return options;
+    }
+
+    // Moved unchanged from CassandraConnection.Connect; kept as-is until every deployment uses CASSANDRA:TLS.
     private static SSLOptions CreatePfxOptions(IConfiguration section, string certificatePaths, ILogger logger)
     {
         var password = section["X509Certificate_PASSWORD"]
