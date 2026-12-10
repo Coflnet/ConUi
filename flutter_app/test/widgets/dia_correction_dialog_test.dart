@@ -194,7 +194,6 @@ void main() {
   testWidgets(
       'real text selection menu opens editor for exactly the selected word',
       (tester) async {
-    SharedPreferences.setMockInitialValues({'dia-region-country': 'DE'});
     const story = 'Notes. First sentence. Second sentence.';
     final start = story.indexOf('Second');
     await http.runWithClient(() async {
@@ -621,6 +620,9 @@ void main() {
       expect(body['country'], editedCountry ?? 'DE');
       expect(body['transcription'], 'Fixed.');
       expect(find.text('deletion-reference'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('dia-region-zip'), isFalse);
+      expect(prefs.containsKey('dia-region-country'), isFalse);
     });
   }
 

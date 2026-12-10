@@ -86,29 +86,11 @@ void main() {
     expect(location.locationReads, 0);
   });
 
-  for (final saved in [
-    {'dia-region-zip': ' 10115 ', 'dia-region-country': ' de '},
-    {'dia-region-country': 'at'},
-  ]) {
-    test('honors nonempty saved region without requesting location: $saved',
-        () async {
-      SharedPreferences.setMockInitialValues(saved);
-      final region = await suggestDiaRegion(
-          locationService: location,
-          httpClient:
-              MockClient((_) async => throw StateError('No lookup allowed')));
-      expect(region!.zip, (saved['dia-region-zip'] ?? '').trim());
-      expect(region.country,
-          (saved['dia-region-country'] ?? '').trim().toUpperCase());
-      expect(location.permissionChecks, 0);
-      expect(location.locationReads, 0);
-    });
-  }
-
-  test('legacy blank saved fields allow permitted-location autofill', () async {
+  test('uses the permitted device location despite a previous contribution',
+      () async {
     SharedPreferences.setMockInitialValues({
-      'dia-region-zip': '',
-      'dia-region-country': ' ',
+      'dia-region-zip': '1010',
+      'dia-region-country': 'AT',
     });
     final region = await suggestDiaRegion(
         locationService: location,
@@ -121,8 +103,12 @@ void main() {
     expect(location.locationReads, 1);
   });
 
-  test('denied permission never requests location or makes a coordinate lookup',
+  test('denied permission leaves region blank despite a previous contribution',
       () async {
+    SharedPreferences.setMockInitialValues({
+      'dia-region-zip': '1010',
+      'dia-region-country': 'AT',
+    });
     location.permission = false;
     expect(
         await suggestDiaRegion(

@@ -325,11 +325,10 @@ including before a crash. Corrections reuse these marks without another speech
 request; retries recognize only missing segments. Available earlier transcript
 text supplies bounded Whisper context without serializing live requests.
 
-The dialect region uses the story's selected map location first, ahead of saved
-choices or device GPS. Without a selected place it defaults to a nonempty saved
-choice or an already-permitted current device location. Postcode/country remain
-editable. A failed map lookup never substitutes an unrelated saved postcode. Suggestions
-never overwrite edits and never request location permission automatically.
+The dialect region uses the story's selected map location when available.
+For stories without a place, it uses the current device location if permission
+has already been granted. Postcode and country remain editable, and previous
+submissions do not carry over to other corrections.
 Users explicitly agree to Dia's current training terms before contributing
 anonymously. Clips are capped at 20 seconds so base64 JSON fits Dia's 1MiB public
 gateway. Dia's recording reference is shown for deletion requests; the local

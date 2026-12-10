@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/gen/app_localizations.dart';
@@ -480,12 +479,6 @@ class _DiaCorrectionDialogState extends State<DiaCorrectionDialog> {
           zipCode: _zip.text,
           country: _country.text);
       if (mounted) setState(() => _receipt = receipt);
-      // A preference write cannot turn a completed upload into a retry.
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('dia-region-zip', _zip.text);
-        await prefs.setString('dia-region-country', _country.text);
-      } catch (_) {}
     } catch (_) {
       if (mounted) setState(() => _error = failure);
     } finally {
