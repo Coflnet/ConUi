@@ -165,6 +165,8 @@ class Event {
   DatePrecision datePrecision;
   DateTime? endDateTime;
   String? placeId;
+  final String? perspectiveOnOwner;
+  final String? perspectiveOnStory;
   List<String> participantIds;
 
   /// Attachments for this event. A recording (kind ==
@@ -185,6 +187,8 @@ class Event {
     this.datePrecision = DatePrecision.time,
     this.endDateTime,
     this.placeId,
+    this.perspectiveOnOwner,
+    this.perspectiveOnStory,
     List<String>? participantIds,
     List<AttachedFile>? files,
     List<String>? objectIds,
@@ -230,6 +234,8 @@ class Event {
         'datePrecision': datePrecision.name,
         'endDateTime': endDateTime?.toIso8601String(),
         'placeId': placeId,
+        if (perspectiveOnOwner != null) 'perspectiveOnOwner': perspectiveOnOwner,
+        if (perspectiveOnStory != null) 'perspectiveOnStory': perspectiveOnStory,
         'participantIds': participantIds,
         'files': files.map((f) => f.toJson()).toList(),
         'objectIds': objectIds,
@@ -252,6 +258,8 @@ class Event {
             ? DateTime.parse(json['endDateTime'])
             : null,
         placeId: json['placeId'],
+        perspectiveOnOwner: json['perspectiveOnOwner'],
+        perspectiveOnStory: json['perspectiveOnStory'],
         participantIds: List<String>.from(json['participantIds'] ?? []),
         files: (json['files'] as List<dynamic>?)
                 ?.map((f) => AttachedFile.fromJson(f))
@@ -285,6 +293,8 @@ class Event {
       datePrecision: datePrecision ?? this.datePrecision,
       endDateTime: endDateTime ?? this.endDateTime,
       placeId: placeId ?? this.placeId,
+      perspectiveOnOwner: perspectiveOnOwner,
+      perspectiveOnStory: perspectiveOnStory,
       participantIds: participantIds ?? this.participantIds,
       files: files ?? this.files,
       objectIds: objectIds ?? this.objectIds,

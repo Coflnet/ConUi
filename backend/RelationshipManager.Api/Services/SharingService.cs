@@ -37,9 +37,9 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         throw Conflict();
     }
 
-    private static bool IsPermission(string permission) => permission is "view" or "contribute" or "edit";
+    private static bool IsPermission(string permission) => permission is "view" or "contribute";
     private static bool IsOpen(SharingGrant grant, DateTimeOffset now) =>
-        grant.Status == "active" || grant.Status is "invited" or "requested" && grant.ExpiresAt > now;
+        grant.Status == "active" || grant.Status is "invited" or "requested" or "awaitingApproval" && grant.ExpiresAt > now;
     private static bool IsKeyEnvelope(string? value) => value is { Length: > 0 and <= 1024 };
     private static bool ValidEmail(string? value) => value is { Length: > 0 and <= 254 }
         && MailAddress.TryCreate(value, out var address) && address.Address.Equals(value, StringComparison.OrdinalIgnoreCase);
@@ -58,6 +58,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         var email = request.ExpectedEmail?.Trim();
         if (request.Id == Guid.Empty || !IsPermission(request.Permission) || !IsKeyEnvelope(request.OwnerKey) ||
             (email != null && !ValidEmail(email)) || (request.KeyProof != null && !ValidProof(request.KeyProof))) throw Invalid();
+        if (request.ReturnAccountKey != null && (!IsKeyEnvelope(request.ReturnAccountKey) || request.Permission != "view")) throw Invalid();
         if (request.EmailSecret != null && (email == null || request.EmailSecret.Length != 43 ||
             request.EmailSecret.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_'))) throw Invalid();
         if (request.EmailSecret != null && string.IsNullOrEmpty(configuration["Sharing:Smtp:Host"]))
@@ -80,6 +81,12 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
                 Delivery = request.EmailSecret == null ? "link" : "email",
                 ExpiresAt = now.AddDays(7), PremiumNotice = count >= 2, KeyProof = request.KeyProof
             };
+            if (request.ReturnAccountKey != null)
+            {
+                created.ReturnId = Guid.NewGuid();
+                created.ReturnDelivery = created.Delivery;
+                state.AccountKeys.Add(created.ReturnId.Value, request.ReturnAccountKey);
+            }
             state.Grants.Add(created.Id, created);
             state.AccountKeys.Add(created.Id, request.OwnerKey);
             return created;
@@ -159,6 +166,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         {
             OwnerId = owner, grant.OwnerName, grant.Id, grant.Permission, grant.Delivery, grant.Status,
             Email = email, EmailMatches = grant.ExpectedEmail == null || string.Equals(grant.ExpectedEmail, email, StringComparison.OrdinalIgnoreCase),
+            CanShareBack = rotation == null && grant.ReturnId.HasValue && grant.Status == "invited",
             PremiumNotice = rotation == null && grant.PremiumNotice, IsRotation = rotation != null
         };
     }
@@ -167,14 +175,14 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
     {
         var owner = await store.FindInvite(invite) ?? throw Missing();
         if (owner == actor || !ValidEmail(email)) throw new SharingException(403, "verified_email_required");
-        if (!IsKeyEnvelope(request.AccountKey)) throw Invalid();
+        if (request.ShareBack && request.ReturnAccountKey == null || !IsKeyEnvelope(request.AccountKey) || request.ReturnAccountKey != null && !IsKeyEnvelope(request.ReturnAccountKey)) throw Invalid();
         var snapshot = await store.GetState(owner);
         var pendingRotation = snapshot.Rotations.GetValueOrDefault(invite);
         if (pendingRotation != null)
         {
             var original = snapshot.Grants.GetValueOrDefault(pendingRotation.Share) ?? throw Missing();
             if (pendingRotation.ExpiresAt <= clock.GetUtcNow() || original.Status != "active" || original.Recipient != actor ||
-                !string.Equals(original.RecipientEmail, email, StringComparison.OrdinalIgnoreCase)) throw Denied();
+                (original.RecipientEmail != null && !string.Equals(original.RecipientEmail, email, StringComparison.OrdinalIgnoreCase))) throw Denied();
             VerifyProof(pendingRotation.KeyProof, request.KeyProof);
         }
         else
@@ -190,6 +198,13 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         await Change(actor, state =>
         {
             state.AccountKeys.TryAdd(invite, request.AccountKey);
+            if (request.ReturnAccountKey != null)
+            {
+                var forward = snapshot.Grants.GetValueOrDefault(invite);
+                if (forward?.ReturnId is not { } reverse || forward.Status is not ("invited" or "requested")) throw Denied();
+                state.AccountKeys.TryAdd(reverse, request.ReturnAccountKey);
+                if (request.ShareBack) ReserveReturn(state, forward, owner, name);
+            }
             return true;
         });
         await Change(owner, state =>
@@ -198,7 +213,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
             {
                 var original = state.Grants.GetValueOrDefault(rotation.Share) ?? throw Missing();
                 if (rotation.ExpiresAt <= clock.GetUtcNow() || original.Status != "active" || original.Recipient != actor ||
-                    !string.Equals(original.RecipientEmail, email, StringComparison.OrdinalIgnoreCase)) throw Denied();
+                    (original.RecipientEmail != null && !string.Equals(original.RecipientEmail, email, StringComparison.OrdinalIgnoreCase))) throw Denied();
                 VerifyProof(rotation.KeyProof, request.KeyProof);
                 rotation.Requested = true;
                 return true;
@@ -216,6 +231,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
                 grant.RecipientEmail = email;
                 grant.RecipientName = name;
                 grant.Status = "requested";
+                grant.ShareBack = request.ShareBack;
             }
             if (grant.PremiumNotice)
             {
@@ -226,20 +242,86 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         });
     }
 
-    public Task<bool> Approve(Guid actor, Guid invite) => Change(actor, state =>
+    public async Task<bool> Approve(Guid actor, Guid invite)
     {
-        var grant = state.Grants.GetValueOrDefault(invite) ?? throw Missing();
-        if (grant.Status == "active") return true;
-        if (grant.Status != "requested" || grant.ExpiresAt <= clock.GetUtcNow()) throw Missing();
-        grant.Status = "active";
+        var grant = await Change(actor, state =>
+        {
+            var grant = state.Grants.GetValueOrDefault(invite) ?? throw Missing();
+            if (grant.ReturnFor.HasValue) throw Denied();
+            if (grant.Status == "active") return grant;
+            if (grant.Status != "requested" || grant.ExpiresAt <= clock.GetUtcNow()) throw Missing();
+            grant.Status = "active";
+            return grant;
+        });
+        if (grant.ShareBack) await ActivateReturn(actor, grant);
         return true;
-    });
+    }
+
+    private void ReserveReturn(SharingState state, SharingGrant forward, Guid originalOwner, string? name)
+    {
+        var reverse = forward.ReturnId!.Value;
+        if (state.Grants.TryGetValue(reverse, out var existing))
+        {
+            if (existing.Status == "revoked") throw Denied();
+            return;
+        }
+        var open = state.Grants.Values.Where(g => IsOpen(g, clock.GetUtcNow())).ToList();
+        if (open.Any(g => g.Recipient == originalOwner)) throw Conflict("share_already_exists");
+        if (open.Count >= MaxRecipients) throw Conflict("share_capacity");
+        state.Grants.Add(reverse, new SharingGrant
+        {
+            Id = reverse, ReturnFor = forward.Id, OwnerName = name, Recipient = originalOwner, RecipientName = forward.OwnerName,
+            Status = "awaitingApproval", Permission = "view", ExpiresAt = forward.Status == "active" ? clock.GetUtcNow().AddDays(7) : forward.ExpiresAt,
+            PremiumNotice = open.Count >= 2, Delivery = forward.ReturnDelivery ?? forward.Delivery
+        });
+    }
+
+    public async Task<bool> ShareBack(Guid actor, Guid originalOwner, Guid invite)
+    {
+        var forward = (await store.GetState(originalOwner)).Grants.GetValueOrDefault(invite);
+        if (forward?.Recipient != actor || forward.Status != "active" || forward.ReturnId is not { } reverse) throw Denied();
+        await Change(actor, state =>
+        {
+            if (!state.AccountKeys.ContainsKey(reverse)) throw Denied();
+            ReserveReturn(state, forward, originalOwner, forward.RecipientName);
+            return true;
+        });
+        await Change(originalOwner, state =>
+        {
+            var grant = state.Grants.GetValueOrDefault(invite);
+            if (grant?.Recipient != actor || grant.Status != "active") throw Denied();
+            grant.ShareBack = true;
+            return true;
+        });
+        await ActivateReturn(originalOwner, forward);
+        return true;
+    }
+
+    private async Task ActivateReturn(Guid originalOwner, SharingGrant forward)
+    {
+        var recipient = forward.Recipient!.Value;
+        var reverse = forward.ReturnId!.Value;
+        await store.IndexRecipient(originalOwner, recipient);
+        await Change(recipient, state =>
+        {
+            var grant = state.Grants.GetValueOrDefault(reverse);
+            if (grant?.ReturnFor == forward.Id && grant.Recipient == originalOwner && grant.Status == "awaitingApproval")
+            {
+                var otherOpen = state.Grants.Values.Where(g => g.Id != reverse && IsOpen(g, clock.GetUtcNow())).ToList();
+                if (otherOpen.Count >= MaxRecipients) throw Conflict("share_capacity");
+                if (otherOpen.Any(g => g.Recipient == originalOwner)) throw Conflict("share_already_exists");
+                grant.Status = "active";
+            }
+            return true;
+        });
+    }
 
     public Task<bool> Permission(Guid actor, Guid invite, string permission) => Change(actor, state =>
     {
         if (!IsPermission(permission)) throw Invalid();
         var grant = state.Grants.GetValueOrDefault(invite) ?? throw Missing();
         if (!IsOpen(grant, clock.GetUtcNow())) throw Missing();
+        if (grant.Collection && permission != "view") throw Denied();
         grant.Permission = permission;
         return true;
     });
@@ -254,18 +336,29 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         return true;
     });
 
-    public Task<bool> Revoke(Guid actor, Guid owner, Guid invite) => Change(owner, state =>
+    public async Task<bool> Revoke(Guid actor, Guid owner, Guid invite)
     {
-        var grant = state.Grants.GetValueOrDefault(invite) ?? throw Missing();
-        if (actor != owner && actor != grant.Recipient) throw Missing();
-        grant.Status = "revoked";
-        foreach (var record in state.Records.Values)
+        var grant = await Change(owner, state =>
         {
-            if (record.ContributionShare == invite) continue;
-            if (record.Wraps.Remove(invite)) record.RotateKey = true;
-        }
+            var grant = state.Grants.GetValueOrDefault(invite) ?? throw Missing();
+            if (actor != owner && actor != grant.Recipient) throw Missing();
+            grant.Status = "revoked";
+            foreach (var record in state.Records.Values)
+            {
+                if (record.ContributionShare == invite) continue;
+                if (record.Wraps.Remove(invite)) record.RotateKey = true;
+            }
+            return grant;
+        });
+        if (grant.ShareBack && grant.Recipient is { } recipient && grant.ReturnId is { } reverse)
+            await Change(recipient, state =>
+            {
+                if (state.Grants.TryGetValue(reverse, out var pending) && pending.ReturnFor == invite &&
+                    pending.Status == "awaitingApproval") pending.Status = "revoked";
+                return true;
+            });
         return true;
-    });
+    }
 
     public Task<bool> Retain(Guid owner, Guid invite, RetainSharedContributions request) => Change(owner, state =>
     {
@@ -294,7 +387,15 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
             var state = await store.GetState(owner);
             foreach (var grant in state.Grants.Values.Where(g => g.Recipient == actor))
             {
-                incoming.Add(new { OwnerId = owner, grant.OwnerName, grant.Id, grant.Permission, grant.Status, grant.Delivery, grant.KeyId });
+                if (grant.Status == "active" && grant.ShareBack && grant.ReturnId is { } reverse &&
+                    own.Grants.GetValueOrDefault(reverse)?.Status == "awaitingApproval")
+                {
+                    await ActivateReturn(owner, grant);
+                    own = await store.GetState(actor);
+                }
+                var canShareBack = grant.Status == "active" && grant.ReturnId is { } returnId &&
+                    own.AccountKeys.ContainsKey(returnId) && !own.Grants.ContainsKey(returnId);
+                incoming.Add(new { CanShareBack = canShareBack, grant.Collection, grant.ReturnFor, OwnerId = owner, grant.OwnerName, grant.Id, grant.Permission, grant.Status, grant.Delivery, grant.KeyId });
                 if (grant.Status != "revoked") continue;
                 accessibleKeys.Remove(grant.Id);
                 if (grant.KeyId is { } keyId) accessibleKeys.Remove(keyId);
@@ -305,7 +406,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         {
             Outgoing = own.Grants.Values.Select(g => new
             {
-                g.Id, g.Recipient, g.RecipientEmail, g.RecipientName, g.ExpectedEmail, g.Permission,
+                g.Id, g.Collection, g.ReturnFor, g.ShareBack, g.Recipient, g.RecipientEmail, g.RecipientName, g.ExpectedEmail, g.Permission,
                 Status = IsOpen(g, now) || g.Status == "revoked" ? g.Status : "expired",
                 g.Delivery, g.PremiumNotice, g.ExpiresAt, g.KeyId,
                 Rotation = own.Rotations.Values.FirstOrDefault(rotation => rotation.Share == g.Id && rotation.ExpiresAt > now)
@@ -345,10 +446,12 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         return new
         {
             OwnerId = owner, record.Id, record.Author, record.AuthorName, record.Kind, record.ParentId, record.ContributionShare,
-            record.Revision, record.KeyVersion, record.RotateKey, record.Deleted, record.Files, Wraps = wraps,
+            record.Revision, record.KeyVersion, record.RotateKey, record.Deleted,
+            Files = record.Files.Where(f => !f.Value.CollectionOnly || actor == owner || grant?.Collection == true)
+                .ToDictionary(f => f.Key, f => f.Value), Wraps = wraps,
             AuthorEnvelope = (record.Kind == "comment" ? actor == owner : record.Author == actor)
                 ? record.AuthorEnvelope : actor == owner ? record.RetainedOwnerEnvelope : null,
-            Permission = record.Author == actor || owner == actor ? "edit" : grant?.Permission ?? "view"
+            Permission = record.Author == actor ? "edit" : grant?.Permission is "contribute" or "edit" ? "contribute" : "view"
         };
     }
 
@@ -407,7 +510,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
     {
         foreach (var (file, manifest) in record.Files)
         {
-            if (previous?.Files.GetValueOrDefault(file) == manifest) continue;
+            if (previous?.Files.GetValueOrDefault(file) is { } prior && prior with { CollectionOnly = manifest.CollectionOnly, Metadata = manifest.Metadata } == manifest) continue;
             if (!state.PendingFiles.TryGetValue(manifest.Upload, out var pending) || pending.ExpiresAt <= clock.GetUtcNow() ||
                 pending.Story != record.Id || pending.File != file || pending.Size != manifest.Size ||
                 SharingFiles.ChunkCount(pending.Size) != manifest.Chunks) throw Invalid();
@@ -442,7 +545,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
             if (request.Deleted && existing.Author != actor) throw Denied();
             if (!request.Deleted && existing.ContributionShare is { } previousPair &&
                 state.Grants.GetValueOrDefault(previousPair)?.Status != "active") throw Denied();
-            if (existing.Author != actor && (existing.Kind != "story" || ReaderGrant(state, existing, actor)?.Permission != "edit")) throw Denied();
+            if (existing.Author != actor) throw Denied();
         }
         else if (actor != owner || request.Kind == "comment")
         {
@@ -488,8 +591,8 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         if (request.Files != null && (owner != actor || author != actor || request.Kind != "story" ||
             request.Files.Count > 100 || request.Files.Any(file => file.Key == Guid.Empty || file.Value.Upload == Guid.Empty ||
             file.Value.Chunks is < 1 or > SharingFiles.MaxChunks || file.Value.Size <= 0 ||
-            file.Value.Size > (long)SharingFiles.ChunkSize * file.Value.Chunks))) throw Invalid();
-        var size = request.Deleted ? 0 : request.Ciphertext.Length + files.Values.Sum(file => file.Size);
+            file.Value.Metadata?.Length > MaxCiphertext || file.Value.Size > (long)SharingFiles.ChunkSize * file.Value.Chunks))) throw Invalid();
+        var size = request.Deleted ? 0 : request.Ciphertext.Length + files.Values.Sum(file => file.Size + (file.Metadata?.Length ?? 0));
         if (state.Records.Values.Where(r => r.Author == author && r.Id != request.Id).Sum(r => r.Size) + size > Quota)
             throw Conflict("share_storage_limit");
         return new SharedRecord

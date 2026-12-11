@@ -51,6 +51,58 @@ public class SharingTests
         Assert.That(await service.Records(Guid.NewGuid()), Is.Empty);
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task SharingBackRequiresConsentAndApprovalAndKeepsSeparateOwnership(bool shareBack)
+    {
+        var store = new InMemorySharingStore();
+        var service = Create(store);
+        var b = Guid.NewGuid();
+        var invite = Guid.NewGuid();
+        var forward = await service.Invite(_owner, new(invite, "view", null, Key, null, ReturnAccountKey: "key-for-A"), "A");
+        var reverse = forward.ReturnId!.Value;
+        await service.Request(invite, b, "b@example.com", "B", new(Key, false, ReturnAccountKey: "key-for-B", ShareBack: shareBack));
+        var bStory = Story(Guid.NewGuid(), new() { [reverse] = Key });
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(b, b, bStory))!.Status, Is.EqualTo(403));
+        await service.Approve(_owner, invite);
+        await service.Approve(_owner, invite);
+        var aStory = Story(Guid.NewGuid(), new() { [invite] = Key });
+        await service.Write(_owner, _owner, aStory);
+        Assert.That(await service.Record(b, _owner, aStory.Id), Is.Not.Null);
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Permission(_owner, invite, "contribute"))!.Status, Is.EqualTo(403));
+        if (!shareBack)
+        {
+            Assert.That((await store.GetState(b)).Grants, Is.Empty);
+            Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(b, b, bStory))!.Status, Is.EqualTo(403));
+            Assert.That(Assert.ThrowsAsync<SharingException>(() => service.ShareBack(Guid.NewGuid(), _owner, invite))!.Status, Is.EqualTo(403));
+            await service.ShareBack(b, _owner, invite);
+        }
+        var state = await store.GetState(b);
+        Assert.That(state.Grants[reverse].Recipient, Is.EqualTo(_owner));
+        Assert.That(state.AccountKeys[reverse], Is.EqualTo("key-for-B"));
+        Assert.That((await store.GetState(_owner)).AccountKeys[reverse], Is.EqualTo("key-for-A"));
+        var files = new SharingFiles(store, new PackedSyncServiceTests.MemoryStorage(), TimeProvider.System);
+        var file = Guid.NewGuid();
+        var upload = Guid.NewGuid();
+        var recording = new byte[80];
+        await files.Reserve(b, new(bStory.Id, file, upload, recording.Length - 28));
+        await files.Put(b, bStory.Id, upload, file, 0, recording.Length, new MemoryStream(recording));
+        bStory = bStory with { Files = new() { [file] = new(upload, 1, recording.Length - 28, true) } };
+        await service.Write(b, b, bStory, "B");
+        using var audio = await files.Get(_owner, b, bStory.Id, upload, file, 0);
+        Assert.That(audio.Length, Is.EqualTo(recording.Length));
+        var visible = JsonSerializer.SerializeToElement(await service.Record(_owner, b, bStory.Id));
+        Assert.That(visible.GetProperty("Header").GetProperty("Author").GetGuid(), Is.EqualTo(b));
+        Assert.That(visible.GetProperty("Header").GetProperty("Permission").GetString(), Is.EqualTo("view"));
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, b,
+            bStory with { BaseRevision = 1, AuthorEnvelope = null, Wraps = null }))!.Status, Is.EqualTo(403));
+        await service.Revoke(b, b, reverse);
+        await service.Approve(_owner, invite);
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Record(_owner, b, bStory.Id))!.Status, Is.EqualTo(404));
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => files.Get(_owner, b, bStory.Id, upload, file, 0))!.Status, Is.EqualTo(404));
+        Assert.That(await service.Record(b, _owner, aStory.Id), Is.Not.Null);
+    }
+
     [Test]
     public async Task ACommentReachesAllReadersAndAPerspectiveReachesOnlyItsPair()
     {
@@ -81,20 +133,21 @@ public class SharingTests
     }
 
     [Test]
-    public async Task EditingRequiresTheCurrentRevisionAndEditPermission()
+    public async Task OnlyTheAuthorCanEditAndMustUseTheCurrentRevision()
     {
         var service = Create(new());
         var editor = Guid.NewGuid();
         var viewer = Guid.NewGuid();
-        var edit = await Invite(service, editor, "edit");
+        var edit = await Invite(service, editor, "contribute");
         var view = await Invite(service, viewer, "view");
         var id = Guid.NewGuid();
         var initial = Story(id, new() { [edit] = Key, [view] = Key });
         await service.Write(_owner, _owner, initial);
         var change = initial with { BaseRevision = 1, Wraps = null, AuthorEnvelope = null };
         Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(viewer, _owner, change))!.Status, Is.EqualTo(403));
-        await service.Write(editor, _owner, change);
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(editor, _owner, change))!.Slug,
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(editor, _owner, change))!.Status, Is.EqualTo(403));
+        await service.Write(_owner, _owner, change);
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner, change))!.Slug,
             Is.EqualTo("share_revision_conflict"));
     }
 
@@ -148,11 +201,37 @@ public class SharingTests
     }
 
     [Test]
+    public async Task DefaultCollectionMediaIsHiddenFromAnExistingSelectiveReader()
+    {
+        var store = new InMemorySharingStore();
+        var service = Create(store);
+        var selectiveReader = Guid.NewGuid();
+        var selective = await Invite(service, selectiveReader, "view");
+        var collectionReader = Guid.NewGuid();
+        var collection = Guid.NewGuid();
+        await service.Invite(_owner, new(collection, "view", null, Key, null, ReturnAccountKey: Key));
+        await service.Request(collection, collectionReader, "reader@example.com", "Reader", new(Key, false));
+        await service.Approve(_owner, collection);
+        var files = new SharingFiles(store, new PackedSyncServiceTests.MemoryStorage(), TimeProvider.System);
+        var story = Story(Guid.NewGuid(), new() { [selective] = Key, [collection] = Key });
+        var file = Guid.NewGuid();
+        var upload = Guid.NewGuid();
+        await files.Reserve(_owner, new(story.Id, file, upload, 12));
+        await files.Put(_owner, story.Id, upload, file, 0, 40, new MemoryStream(new byte[40]));
+        await service.Write(_owner, _owner, story with { Files = new() { [file] = new(upload, 1, 12, true, "encrypted-file-description") } });
+        var header = JsonSerializer.SerializeToElement(await service.Record(selectiveReader, _owner, story.Id)).GetProperty("Header");
+        Assert.That(header.GetProperty("Files").EnumerateObject().Count(), Is.Zero);
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => files.Get(selectiveReader, _owner, story.Id, upload, file, 0))!.Status, Is.EqualTo(404));
+        using var audio = await files.Get(collectionReader, _owner, story.Id, upload, file, 0);
+        Assert.That(audio.Length, Is.EqualTo(40));
+    }
+
+    [Test]
     public async Task RekeyPreservesTheGrantAndRejectsFutureWritesUnderTheOldKey()
     {
         var service = Create(new());
         var recipient = Guid.NewGuid();
-        var grant = await Invite(service, recipient, "edit");
+        var grant = await Invite(service, recipient, "view");
         var story = Guid.NewGuid();
         await service.Write(_owner, _owner, Story(story, new() { [grant] = Key }));
         var rotation = Guid.NewGuid();
@@ -163,7 +242,7 @@ public class SharingTests
         await service.Request(rotation, recipient, $"{recipient:N}@example.com", null, new(Key, false, proof));
         await service.CompleteRotation(_owner, grant, new(rotation, new() { [story] = Key }));
         Assert.That(await service.Records(recipient), Has.Count.EqualTo(1));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(recipient, _owner,
+        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner,
             Story(story, new()) with { BaseRevision = 1, Wraps = null, AuthorEnvelope = null }))!.Slug,
             Is.EqualTo("share_rotation_required"));
         await service.Write(_owner, _owner, Story(story, new() { [grant] = Key }) with { BaseRevision = 1, KeyVersion = 2 });

@@ -975,6 +975,25 @@
   "sharingPending": "Pending requests",
   "sharingOutgoing": "Shared by me",
   "sharingIncoming": "Shared with me",
+  "sharingCollectionInvite": "Share your current and future stories, including their recordings and photos. Only you can edit them. You can exclude individual stories.",
+  "sharingBack": "Also share my stories with {name}",
+  "sharingCollectionMedia": "Includes current and future stories with their recordings and photos. Only you can edit them.",
+  "sharingReturnOffered": "This person has also offered to share their stories with you.",
+  "sharingOwnedBy": "Owned by {name}",
+  "@sharingBack": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@sharingOwnedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "sharingView": "Can view",
   "sharingContribute": "Can contribute",
   "sharingEdit": "Can edit shared stories",

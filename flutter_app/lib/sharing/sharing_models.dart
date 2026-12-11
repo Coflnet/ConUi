@@ -19,6 +19,7 @@ class ShareGrant {
   String get status => data['status'];
   String get delivery => data['delivery'];
   bool get premiumNotice => data['premiumNotice'] == true;
+  bool get collection => data['collection'] == true;
   bool get isActive => status == 'active';
 }
 
@@ -61,6 +62,9 @@ class StoryShareSelection {
       : included = included ?? {},
         excluded = excluded ?? {},
         rules = rules ?? [];
+
+  factory StoryShareSelection.allStories() =>
+      StoryShareSelection(rules: [const StoryShareRule()]);
 
   factory StoryShareSelection.fromJson(Map<dynamic, dynamic> json) =>
       StoryShareSelection(

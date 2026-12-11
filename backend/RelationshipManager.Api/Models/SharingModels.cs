@@ -29,6 +29,11 @@ public class SharingGrant
     public bool WouldSponsor { get; set; }
     public Guid? KeyId { get; set; }
     public string? KeyProof { get; set; }
+    public Guid? ReturnId { get; set; }
+    public string? ReturnDelivery { get; set; }
+    public Guid? ReturnFor { get; set; }
+    public bool ShareBack { get; set; }
+    public bool Collection => ReturnId.HasValue || ReturnFor.HasValue;
     public bool EmailDeliveryFailed { get; set; }
 }
 
@@ -64,13 +69,13 @@ public sealed class ShareRotation
 public record RetainSharedContributions(Dictionary<Guid, string> Keys);
 public record StartShareRotation(Guid Id, string OwnerKey, string? KeyProof = null);
 public record CompleteShareRotation(Guid Id, Dictionary<Guid, string> Wraps);
-public record CreateShareInvite(Guid Id, string Permission, string? ExpectedEmail, string OwnerKey, string? EmailSecret, string? KeyProof = null);
-public record RequestShareAccess(string AccountKey, bool WouldSponsor, string? KeyProof = null);
+public record CreateShareInvite(Guid Id, string Permission, string? ExpectedEmail, string OwnerKey, string? EmailSecret, string? KeyProof = null, string? ReturnAccountKey = null);
+public record RequestShareAccess(string AccountKey, bool WouldSponsor, string? KeyProof = null, string? ReturnAccountKey = null, bool ShareBack = false);
 public record ChangeSharePermission(string Permission);
 public record ShareNotice(bool WouldSponsor);
 public record SharedRecordUpdates(Dictionary<Guid, long> Known);
 public record SharePreferences(string Envelope, long BaseRevision);
-public record SharedFile(Guid Upload, int Chunks, long Size);
+public record SharedFile(Guid Upload, int Chunks, long Size, bool CollectionOnly = false, string? Metadata = null);
 public record ReserveSharedFile(Guid Story, Guid File, Guid Upload, long Size);
 public record PendingSharedFile(Guid Story, Guid File, long Size, DateTimeOffset ExpiresAt);
 public record WriteSharedRecord(Guid Id, string Kind, Guid? ParentId, Guid? ContributionShare,

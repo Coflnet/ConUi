@@ -649,7 +649,7 @@ class QuickAddSheetState extends State<QuickAddSheet> {
         participantIds: participantIds,
         files: files,
       );
-      await db.saveEvent(event);
+      if (!mounted && _storyAudience != null) return false;
       if (mounted && _storyAudience != null) {
         try {
           await context.read<SharingService?>()?.shareStory(event, _storyAudience!);
@@ -659,6 +659,7 @@ class QuickAddSheetState extends State<QuickAddSheet> {
           return false;
         }
       }
+      await db.saveEvent(event);
       await _peoplePicker.saveInformation(event);
 
       final pendingId = _pendingRecording?.id;

@@ -67,7 +67,7 @@ public sealed class SharingFiles(ISharingStore store, IS3Service storage, TimePr
         var state = await store.GetState(owner);
         if (!state.Records.TryGetValue(story, out var record) || record.Deleted || record.Kind != "story" ||
             !record.Files.TryGetValue(file, out var manifest) || manifest.Upload != upload || chunk >= manifest.Chunks ||
-            (actor != owner && !state.Grants.Values.Any(grant => grant.Status == "active" && grant.Recipient == actor && record.Wraps.ContainsKey(grant.Id))))
+            (actor != owner && !state.Grants.Values.Any(grant => grant.Status == "active" && grant.Recipient == actor && record.Wraps.ContainsKey(grant.Id) && (!manifest.CollectionOnly || grant.Collection))))
             throw new SharingException(404, "share_not_found");
         return await storage.DownloadAsync(StorageKey(owner, story, upload, file, chunk))
             ?? throw new SharingException(404, "share_file_missing");

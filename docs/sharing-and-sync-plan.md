@@ -2,57 +2,43 @@
 
 ## Goal
 
-The main purpose is that one person shares their stories with other people:
+A invites B to read A’s collection. After A approves B’s verified account, B can browse A’s current and future stories. The invitation offers B an unchecked **Also share my stories** option. B can also enable it later under **Sharing & sync**. This creates a separate share from B to A. Each person can edit their own stories and exclude stories from their outgoing share.
 
-1. **Others can read them.** A shares stories with B so that B can look through them.
-2. **Others can add what they know.** B can comment, add stories of their own, and, if A allows it, correct A’s stories. B’s additions sync back to A.
+## Phase 1 collections
 
-Phase 1 builds exactly this: one owner sharing with up to 49 people. Phase 2 adds **groups**, where several people share with each other in one place. Phase 2 reuses the invitations, permissions, and Premium rules from phase 1.
+Each owner can share with up to 49 people. If A shares with B and C, each has an independent grant. A can save a set of recipients as a shortcut. Receiving someone’s collection never adds those stories to the collection a recipient publishes.
 
-## Phase 1: sharing your stories
-
-Everyone has **My collection** for the stories, people, and places they own. Each share connects the owner A with one recipient, for example A → B and A → C. Each share has its own permission and its own selection of stories. A can save a set of recipients, such as “Mom, Paul and Lea”, as a shortcut for picking them, but the shares stay separate.
-
-What each person sees when A shares with B and with C:
-
-| Content | A | B | C |
+| Story | A | B | C |
 | --- | --- | --- | --- |
-| A’s story S, shared with B and C | ✓ | ✓ | ✓ |
-| Comments on S, from anyone | ✓ | ✓ | ✓ |
-| B’s corrections to S (with **Can edit**) | ✓ | ✓ | ✓ |
-| A new story or perspective that B adds | ✓ | ✓ | – |
-| A’s story shared only with B | ✓ | ✓ | – |
+| A’s story shared with B and C | Owns and edits | Reads | Reads |
+| A’s story excluded for B | Owns and edits | — | Reads |
+| B’s story before B shares back | — | Owns and edits | — |
+| B’s story or recorded perspective after B shares back with A | Reads | Owns and edits | — |
 
-Comments belong to the story they are on, so everyone who can read S sees them with the commenter’s name. That is the only way B and C learn of each other. Neither can see A’s full list of recipients. A story that B adds belongs to B and is shared with A only. A cannot pass it on to C without B’s consent. New stories A shares later, including those caught by **Include future stories**, keep syncing to B and C.
+A story in lists, search, and shared details identifies its owner. A recorded perspective belongs to the speaker’s collection and links to the original story. The speaker’s sharing choices determine who can read and play it. Stopping one active direction leaves the other under its owner’s control.
 
 ## Choosing where a story goes
 
-The story editor has a **Share with** field next to **Save**. It starts at **Only me** for a new story. The author can pick one or more people or a saved set of recipients. Every saved story shows who it is shared with and lets the author change that.
+The story editor has a **Share with** field next to **Save**. It shows the recipients covered by the author’s collection grants. With no recipients it shows **Only me**. The author can pick one or more people or a saved set of recipients. Every saved story shows who it is shared with and lets the author change that.
 
 From a person’s profile, **Share person** starts with a preview of the profile fields being shared. The author can explicitly include related stories and recordings. Story previews also show which place details and attachments are included, so the author can review what recipients will see.
 
 ## Invite and approve
 
-1. The sender signs in, picks the permission, and creates an invitation with **Copy link**, **Show QR code**, or **Send by email**. The link looks like `https://con.coflnet.com/invite/<id>#<secret>`. The part after `#` holds the key for this share. Browsers do not send it to the server, so the server never receives it (see Keys). The sender can optionally enter the recipient’s expected email address.
-2. The recipient opens the link or scans the code, then signs in or creates an account. They also unlock sync with their sync password, or set one up if they have none, because the share key is stored encrypted under their account key. Con keeps the `#` part on the device during sign-in and resumes the invitation afterwards. If sign-up continues in another tab, for example from an email verification link, the secret is gone. Con then asks the recipient to open the invite link again. The accept screen shows the verified account email, and the recipient can confirm, switch accounts, or cancel. Story content becomes available only after approval.
+1. The sender signs in, reviews the collection scope, and creates an invitation with **Copy link**, **Show QR code**, or **Send by email**. The link looks like `https://con.coflnet.com/invite/<id>#<secret>`. The part after `#` holds the key for this share. Browsers do not send it to the server, so the server never receives it (see Keys). The sender can optionally enter the recipient’s expected email address.
+2. The recipient opens the link or scans the code, then signs in or creates an account. They also unlock sync with their sync password, or set one up if they have none, because the share key is stored encrypted under their account key. Con keeps the `#` part on the device during sign-in and resumes the invitation afterwards. If sign-up continues in another tab, for example from an email verification link, the secret is gone. Con then asks the recipient to open the invite link again. The accept screen shows the verified account email, and the recipient can confirm, switch accounts, or cancel. B can check **Also share my stories** to offer A read-only access to B’s collection. Story content becomes available after approval.
 3. Under **Settings → Sharing & sync → Pending requests**, the sender reviews the verified email, the selected stories, and the permission. When an expected email was entered, it must match before approval. Approval binds the share to the recipient’s Con account ID.
-4. The recipient sees the shared stories under **Shared with me** and in the usual lists, with a **Shared** label and the author’s name. **Sharing & sync** shows pending, active, and revoked shares. Owners can change access there, and recipients can leave.
+4. The recipient sees the shared stories under **Shared with me** and in the usual lists, with an **Owned by** label and the author’s name. **Sharing & sync** shows pending, active, and revoked shares. Owners can change access there, and recipients can leave.
 
 **Send by email** puts the same link, including the `#` part, into the email that Con sends. In that case the server does handle the key, which is acceptable because the server is trusted. If both people want a key the server has never seen, they can **re-key by QR code** later.
 
 A share’s details show how its key arrived: **by link or QR code** or **by email**. **Verify** shows the same short safety code on both devices, for example `4821 0937 5512`. Matching codes prove that both devices hold the same key and that it was not replaced along the way. They do not prove that the server never saw it. Only a key that arrived by link, QR code, or **re-key by QR code** has stayed away from the server. Verifying is optional and never required.
 
-## Contributions and sync permissions
+## Ownership and perspectives
 
-| Permission | What the recipient can do |
-| --- | --- |
-| **Can view** | Read the shared stories and receive the owner’s updates. |
-| **Can contribute** | Also comment on shared stories, and add stories and perspectives that sync back to the owner. This is the suggested default. |
-| **Can edit shared stories** | Also correct the owner’s shared stories. These changes are visible to everyone the story is shared with. |
+On a collection story, **Add a perspective** opens the normal story editor, including the microphone and photo controls. Saving creates a story in the speaker’s collection. Its text, place, and included media follow that story’s audience. The original owner sees the perspective after the speaker shares it and both devices sync. Only the speaker can edit or delete it.
 
-**Comment** adds a note to the owner’s story that all of its readers see. **Add a perspective** creates a story owned by the contributor, links it to the original, and shares it with the owner. **Add a story here** on a place creates an independent story with its own date and author, shared with the owner. If two editors change the same field offline, Con shows both versions for review. Edits to different fields merge automatically.
-
-When a recipient leaves or is removed, their comments stay on the owner’s stories. The stories they contributed stay with the owner, unless the contributor deletes them.
+Earlier selective grants keep their existing audiences and attachment choices. Earlier comments and contributions remain readable according to their grants. The server enforces author-only edits for these stories too.
 
 ## Bulk sharing and searches
 
@@ -60,7 +46,7 @@ When a recipient leaves or is removed, their comments stay on the owner’s stor
 
 For **Martin**, the results can include stories linked to Martin’s person record and stories mentioning Martin in the title or transcript. When several people have that name, the author can select a specific person for linked results. Each item shows why it matched, such as a linked person or a highlighted transcript excerpt.
 
-Bulk sharing applies to the stories in the preview by default. **Include future stories** under **All my stories** and **Include future matches** under a search are explicit opt-ins. An active search is reevaluated as stories are added or edited. If a story stops matching, the rule stops granting access, though another rule or a manual share can still grant it. Rules run on the owner’s device, so future matches reach recipients only once one of the owner’s devices is online and has synced.
+New collection shares start with **Include future stories** enabled. Authors can change this rule, exclude individual stories, or add **Include future matches** for a search. An active search is reevaluated as stories are added or edited. If a story stops matching, the rule stops granting access, though another rule or a manual share can still grant it. Rules run on the owner’s device, so future matches reach recipients only once one of the owner’s devices is online and has synced.
 
 Unchecking a story from bulk sharing records an exclusion for that recipient. The exclusion takes precedence over every inclusion for that recipient, including a later **All my stories** selection. The author can remove an exclusion explicitly. The story’s access panel lists who has access and whether each share came from a manual selection or a rule.
 
@@ -132,7 +118,7 @@ The server is trusted to enforce permissions and to deliver email invitations. I
 
 ### Server
 
-- **Permissions on the server.** Grants (record → account, permission) are stored as plaintext metadata. The server checks them on every read, download, upload, comment, and edit. Read access alone already gives the CEK, so cryptography cannot tell **Can view** from **Can edit**.
+- **Permissions on the server.** Grants (record → account, permission) are stored as plaintext metadata. The server checks them on every read, download, upload, comment, and edit. Only the author may update or delete a story.
 - **Problems in the existing sync to fix first.** `GetUpdatesAsync` reads a user’s whole `sync_entries` partition and filters it in memory. Versions are server wall-clock milliseconds, which can collide or go backwards across API replicas, so a client’s cursor can skip an entry. The `ExpectedVersion` check is a read followed by a separate write, so two writes can race.
 - **An inbox for each recipient.** A blob is stored once. When a shared record changes, the server adds a small index row to the inbox of every account that can read it, at most 50. Inboxes are partitioned by (account, month) and ordered by timeuuid. Clients re-read a short overlap window, about 5 minutes, and apply changes idempotently by (record, revision), so entries that arrive out of order are not missed.
 - **Revisions and merging.** A write to a shared record is a lightweight transaction (LWT): `IF revision = base`. The server cannot merge ciphertext, so each record stores per-field values and its base revision, and the client does a three-way merge. If the same field changed on both sides, both versions are kept for review.
@@ -142,7 +128,7 @@ The server is trusted to enforce permissions and to deliver email invitations. I
 
 ## Cross-check scenarios
 
-- [ ] A shares S with B and C (**Can contribute**). B comments on S and adds a perspective. C sees B’s comment but not the perspective. A sees both.
+- [ ] A shares with B and C. B checks **Also share my stories** and records a perspective on A’s story. A can play it and sees B as its owner. C has no access to B’s recording.
 - [ ] A shares **All my stories** with **Include future stories**. A records a new story offline, and it reaches B and C after A’s next sync.
 - [ ] A link invitation is redeemed through sign-in. The `#` secret survives the OIDC redirect, and no server request, log, or `Referer` header contains it.
 - [ ] An email invitation works the same way. Afterwards, A and B compare safety codes, re-key by QR code, and the codes change and still match.
@@ -154,7 +140,7 @@ The server is trusted to enforce permissions and to deliver email invitations. I
 - [ ] A and E both share with C. C sees both under **Shared with me**, each with its own permission.
 - [ ] A shares **All my stories** and excludes one. The exclusion still applies after a second bulk share or a matching search rule.
 - [ ] A **Martin** search distinguishes a linked person from a transcript mention. The author reviews the results and chooses whether future matches are included.
-- [ ] Two editors change the same field offline. Both versions appear for review when they reconnect.
+- [ ] Two devices belonging to the owner change the same field offline. Both versions appear for review when they reconnect.
 - [ ] **Teilen**, **Zugriff**, and **syncing** surface the expected destinations in global search and Settings search.
 
 ## Open questions

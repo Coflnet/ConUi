@@ -181,7 +181,8 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: ChangeNotifierProvider<DatabaseService>.value(
           value: db,
-          child: AddEventScreen(recorderController: controller),
+          child: AddEventScreen(recorderController: controller,
+              perspectiveOn: (owner: 'original-owner', story: 'original-story')),
         ),
       ),
     );
@@ -237,6 +238,8 @@ void main() {
 
     expect(events, hasLength(1));
     expect(events.first.title, "Grandma's story");
+    expect(events.first.perspectiveOnOwner, 'original-owner');
+    expect(events.first.perspectiveOnStory, 'original-story');
     expect(events.first.files, hasLength(1));
     expect(events.first.files.first.kind, AttachedFile.kindRecording);
     expect(events.first.description, contains('said hello'));

@@ -1,3 +1,4 @@
+import '../screens/events/add_event_screen.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -19,7 +20,7 @@ import 'shared_file_view.dart';
 
 String sharingPermission(AppLocalizations l10n, String permission) =>
     switch (permission) {
-      'edit' => l10n.sharingEdit,
+      'edit' => l10n.sharingContribute,
       'contribute' => l10n.sharingContribute,
       _ => l10n.sharingView,
     };
@@ -56,6 +57,7 @@ class _SharingScreenState extends State<SharingScreen> {
   Map<String, dynamic>? _preview;
   Object? _error;
   bool _sponsor = false;
+  bool _shareBack = false;
   bool _requested = false;
 
   @override
@@ -105,7 +107,10 @@ class _SharingScreenState extends State<SharingScreen> {
     if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
     if (!mounted) return;
     await _run(() async {
-      await service.requestAccess(_invite!, sponsor: _sponsor);
+      await service.requestAccess(_invite!,
+          sponsor: _sponsor,
+          collectionInvite: _preview?['canShareBack'] == true,
+          shareBack: _preview?['canShareBack'] == true && _shareBack);
       if (mounted) {
         setState(() {
           _invite = null;
@@ -128,6 +133,7 @@ class _SharingScreenState extends State<SharingScreen> {
     }
     setState(() {
       _invite = link;
+      _shareBack = false;
       _preview = null;
       _requested = false;
     });
@@ -140,7 +146,6 @@ class _SharingScreenState extends State<SharingScreen> {
     await service.refresh(publish: false);
     if (!mounted) return;
     final l10n = AppLocalizations.of(context);
-    var permission = 'contribute';
     var sendEmail = false;
     var email = '';
     final choice = await showDialog<bool>(
@@ -150,15 +155,7 @@ class _SharingScreenState extends State<SharingScreen> {
                 scrollable: true,
                 title: Text(l10n.sharingInvite),
                 content: Column(mainAxisSize: MainAxisSize.min, children: [
-                  DropdownButtonFormField<String>(
-                      initialValue: permission,
-                      items: [
-                        for (final item in ['view', 'contribute', 'edit'])
-                          DropdownMenuItem(
-                              value: item,
-                              child: Text(sharingPermission(l10n, item))),
-                      ],
-                      onChanged: (value) => update(() => permission = value!)),
+                  Text(l10n.sharingCollectionInvite),
                   TextField(
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(labelText: l10n.sharingEmail),
@@ -184,8 +181,7 @@ class _SharingScreenState extends State<SharingScreen> {
             ));
     if (choice != true || !mounted) return;
     await _run(() async {
-      final created = await service.invite(
-          permission, email.isEmpty ? null : email,
+      final created = await service.invite(email.isEmpty ? null : email,
           sendEmail: sendEmail);
       if (created.grant.premiumNotice) {
         await service.premiumNotice(service.userId, created.grant.id);
@@ -286,6 +282,16 @@ class _SharingScreenState extends State<SharingScreen> {
                   child: Text(l10n.sharingSwitch)),
               if (preview['emailMatches'] != true)
                 Text(l10n.sharingEmailMismatch),
+              if (preview['canShareBack'] == true)
+                CheckboxListTile(
+                  value: _shareBack,
+                  title: Text(l10n
+                      .sharingBack(preview['ownerName'] ?? preview['ownerId'])),
+                  subtitle: Text(l10n.sharingCollectionMedia),
+                  onChanged: _busy
+                      ? null
+                      : (value) => setState(() => _shareBack = value!),
+                ),
               if (preview['premiumNotice'] == true) ...[
                 Text(l10n.sharingPremiumNote),
                 CheckboxListTile(
@@ -376,7 +382,7 @@ class _SharingScreenState extends State<SharingScreen> {
         subtitle: Text(switch (grant.status) {
           'revoked' => l10n.sharingRevoked,
           'expired' => l10n.sharingExpired,
-          'requested' => l10n.sharingRequested,
+          'requested' || 'awaitingApproval' => l10n.sharingRequested,
           _ => sharingPermission(l10n, grant.permission),
         }),
         onTap: _busy ? null : () => _grantActions(l10n, service, grant),
@@ -397,6 +403,10 @@ class _SharingScreenState extends State<SharingScreen> {
         builder: (context) => SimpleDialog(
               title: Text(grant.name.isEmpty ? l10n.sharingInvite : grant.name),
               children: [
+                if (!outgoing && grant.data['canShareBack'] == true)
+                  SimpleDialogOption(
+                      onPressed: () => Navigator.pop(context, 'shareBack'),
+                      child: Text(l10n.sharingBack(grant.name))),
                 if (grant.status == 'requested' && outgoing) ...[
                   Padding(
                       padding: const EdgeInsets.all(16),
@@ -405,6 +415,8 @@ class _SharingScreenState extends State<SharingScreen> {
                           children: [
                             Text(grant.data['recipientEmail'] ?? ''),
                             Text(sharingPermission(l10n, grant.permission)),
+                            if (grant.data['shareBack'] == true)
+                              Text(l10n.sharingReturnOffered),
                             if (grant.premiumNotice)
                               Text(l10n.sharingPremiumNote),
                             for (final story in events.where(
@@ -425,8 +437,8 @@ class _SharingScreenState extends State<SharingScreen> {
                   SimpleDialogOption(
                       onPressed: () => Navigator.pop(context, 'manage'),
                       child: Text(l10n.sharingManageStories)),
-                if (outgoing && grant.isActive)
-                  for (final permission in ['view', 'contribute', 'edit'])
+                if (outgoing && grant.isActive && !grant.collection)
+                  for (final permission in ['view', 'contribute'])
                     SimpleDialogOption(
                         onPressed: () => Navigator.pop(context, permission),
                         child: Text(sharingPermission(l10n, permission))),
@@ -451,7 +463,10 @@ class _SharingScreenState extends State<SharingScreen> {
               ],
             ));
     if (!mounted || action == null) return;
-    if (action == 'manage') {
+    if (action == 'shareBack') {
+      if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
+      await _run(() => service.shareBack(grant));
+    } else if (action == 'manage') {
       if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
       if (mounted) {
         await Navigator.push(
@@ -620,6 +635,12 @@ class _ShareStorySelectionScreenState extends State<ShareStorySelectionScreen> {
       _events = await service.db.getEvents();
       _people = await service.db.getPersons();
       _existing = service.selections[widget.grant.id];
+      if (widget.query == null &&
+          _existing?.rules.any((r) => r.query.isEmpty && r.personId == null) ==
+              true) {
+        _mode = 'all';
+        _future = true;
+      }
       _applyMode();
     } catch (error) {
       if (mounted) showSharingError(context, error);
@@ -658,6 +679,10 @@ class _ShareStorySelectionScreenState extends State<ShareStorySelectionScreen> {
         selection.included.remove(event.id);
         selection.excluded.add(event.id);
       }
+    }
+    if (!_future && _mode != 'pick') {
+      selection.rules.removeWhere(
+          (r) => r.query == _rule.query && r.personId == _rule.personId);
     }
     if (_future && _mode != 'pick') {
       if (!selection.rules.any((rule) =>
@@ -777,7 +802,7 @@ class _ShareStorySelectionScreenState extends State<ShareStorySelectionScreen> {
                 for (final file in event.files)
                   if (context
                       .read<SharingService>()
-                      .selectedFiles(event.id)
+                      .selectedFiles(event)
                       .contains(file.id))
                     file.fileName,
               ].where((value) => value.isNotEmpty).join(' · ')),
@@ -799,8 +824,8 @@ Widget sharedStoryTile(BuildContext context, SharedEntry entry) {
       leading: const Icon(Icons.people_outline),
       title: Text(entry.story!.title),
       subtitle: Text([
-        l10n.sharingShared,
-        entry.authorName,
+        l10n.sharingOwnedBy(
+            entry.authorName.isEmpty ? entry.author : entry.authorName),
         entry.story!.displayDate(l10n.localeName)
       ].where((value) => value.isNotEmpty).join(' · ')),
       onTap: () => Navigator.push(
@@ -829,7 +854,8 @@ class SharedStoryScreen extends StatelessWidget {
         .where((grant) => grant.owner == owner && grant.isActive)
         .firstOrNull;
     final canContribute = entry.permission != 'view';
-    final canEdit = entry.permission == 'edit';
+    final canEdit =
+        entry.author == service.userId && entry.permission == 'edit';
     Future<void> run(Future<void> Function() action) async {
       try {
         await action();
@@ -842,8 +868,8 @@ class SharedStoryScreen extends StatelessWidget {
         appBar: AppBar(title: Text(story.title)),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           Text([
-            l10n.sharingShared,
-            entry.authorName,
+            l10n.sharingOwnedBy(
+                entry.authorName.isEmpty ? entry.author : entry.authorName),
             story.displayDate(l10n.localeName),
             entry.place?.name ?? ''
           ].where((value) => value.isNotEmpty).join(' · ')),
@@ -855,35 +881,36 @@ class SharedStoryScreen extends StatelessWidget {
                   service: service,
                   entry: entry,
                   file: file),
-          if (service.conflicts['$owner/$id']
-              case final SharedStoryMerge conflict)
-            Card(
-                child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(l10n.sharingConflict),
-                          for (final field in conflict.conflicts.entries) ...[
-                            Text(field.key == 'title'
-                                ? l10n.addEventTitleFieldLabel
-                                : l10n.eventDetailDescriptionHeading),
-                            SelectableText(
-                                '${l10n.sharingKeepMine} · ${field.value.local ?? ''}'),
-                            SelectableText(
-                                '${l10n.sharingUseRemote} · ${field.value.remote ?? ''}'),
-                          ],
-                          Wrap(children: [
-                            TextButton(
-                                onPressed: () => run(
-                                    () => service.resolveConflict(entry, true)),
-                                child: Text(l10n.sharingKeepMine)),
-                            TextButton(
-                                onPressed: () => run(() =>
-                                    service.resolveConflict(entry, false)),
-                                child: Text(l10n.sharingUseRemote)),
-                          ]),
-                        ]))),
+          if (canEdit && service.conflicts.containsKey('$owner/$id'))
+            if (service.conflicts['$owner/$id']
+                case final SharedStoryMerge conflict)
+              Card(
+                  child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(l10n.sharingConflict),
+                            for (final field in conflict.conflicts.entries) ...[
+                              Text(field.key == 'title'
+                                  ? l10n.addEventTitleFieldLabel
+                                  : l10n.eventDetailDescriptionHeading),
+                              SelectableText(
+                                  '${l10n.sharingKeepMine} · ${field.value.local ?? ''}'),
+                              SelectableText(
+                                  '${l10n.sharingUseRemote} · ${field.value.remote ?? ''}'),
+                            ],
+                            Wrap(children: [
+                              TextButton(
+                                  onPressed: () => run(() =>
+                                      service.resolveConflict(entry, true)),
+                                  child: Text(l10n.sharingKeepMine)),
+                              TextButton(
+                                  onPressed: () => run(() =>
+                                      service.resolveConflict(entry, false)),
+                                  child: Text(l10n.sharingUseRemote)),
+                            ]),
+                          ]))),
           if (canEdit)
             TextButton.icon(
                 icon: const Icon(Icons.edit),
@@ -905,6 +932,21 @@ class SharedStoryScreen extends StatelessWidget {
                   subtitle: Text(item.authorName))
             else if (item.kind == 'perspective' && item.story != null)
               sharedStoryTile(context, item),
+          for (final item in service.entries.values.where((item) =>
+              item.story?.perspectiveOnStory == id &&
+              item.story?.perspectiveOnOwner == owner))
+            sharedStoryTile(context, item),
+          if (pair?.collection == true && entry.kind == 'story')
+            TextButton.icon(
+              icon: const Icon(Icons.mic_outlined),
+              label: Text(l10n.sharingAddPerspective),
+              onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<bool>(
+                      builder: (_) => AddEventScreen(
+                          initialTitle: story.title,
+                          perspectiveOn: (owner: owner, story: id)))),
+            ),
           if (canContribute &&
               entry.kind == 'story' &&
               entry.contributionShare == null) ...[
@@ -1079,7 +1121,9 @@ class StoryAudienceTile extends StatelessWidget {
     if (service == null) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context);
     final sharing = selected ??
-        (story == null ? <String>{} : service.storyRecipients(story!));
+        (story == null
+            ? service.newStoryRecipients
+            : service.storyRecipients(story!));
     final names = service.outgoing
         .where((grant) => sharing.contains(grant.id))
         .map((grant) => grant.name);
@@ -1087,7 +1131,13 @@ class StoryAudienceTile extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.share_outlined),
       title: Text(l10n.sharingWith),
-      subtitle: Text(names.isEmpty ? l10n.sharingOnlyMe : names.join(', ')),
+      subtitle: Text(service.auth.isAuthenticated &&
+              !service.sync.isUnlocked &&
+              selected == null
+          ? l10n.sharingUnlock
+          : names.isEmpty
+              ? l10n.sharingOnlyMe
+              : names.join(', ')),
       trailing: const Icon(Icons.chevron_right),
       onTap: () async {
         try {
@@ -1112,7 +1162,9 @@ class StoryAudienceTile extends StatelessWidget {
               context,
               service,
               selected ??
-                  (story == null ? {} : service.storyRecipients(story!)));
+                  (story == null
+                      ? service.newStoryRecipients
+                      : service.storyRecipients(story!)));
           if (chosen == null || !context.mounted) return;
           if (onChanged != null) {
             onChanged!(chosen);
@@ -1204,7 +1256,7 @@ Future<void> showPersonShare(BuildContext context, Person person) async {
 Future<void> showStoryAttachments(BuildContext context, Event story) async {
   final service = context.read<SharingService>();
   final l10n = AppLocalizations.of(context);
-  final selected = {...service.selectedFiles(story.id)};
+  final selected = {...service.selectedFiles(story)};
   final files = service.shareableFiles(story).toList();
   final confirmed = await showDialog<bool>(
       context: context,

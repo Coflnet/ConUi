@@ -340,8 +340,12 @@ Use **Settings → Sharing & sync** to invite up to 49 people, approve requests,
 manage recipients and story selections, or find stories shared with you.
 Invitees sign in with a verified email and unlock personal sync. Link and QR
 invites keep the secret in the URL fragment. Account-encrypted sharing keys and
-search rules sync across devices. The API checks grants and revisions before
-accepting shared edits and looks up current grants on shared downloads.
+search rules sync across devices. New invitations share the owner’s current and
+future stories, including their recordings and photos. The recipient can check
+**Also share my stories** on acceptance or enable it later in Settings. Each
+direction has its own exclusions and can be revoked independently. Received
+stories show their owner and are read-only. **Add a perspective** opens the
+regular recorder and saves the response in the speaker’s own collection.
 
 Copy-link and QR invitations work without an SMTP relay. Configure
 `Sharing__Smtp__Host` and `Sharing__Smtp__From` to enable email invitations.

@@ -22,7 +22,9 @@ class SharingService extends ChangeNotifier {
   final DatabaseService db;
   final SyncService sync;
   final InviteLink? initialInvite;
-  SharingService(this.auth, this.db, this.sync, {this.initialInvite}) {
+  SharingService(this.auth, this.db, this.sync,
+      {this.initialInvite, RecordingFileStore? recordings})
+      : _recordings = recordings ?? createRecordingFileStore() {
     auth.addListener(_identityChanged);
     db.addListener(_queueSync);
     sync.addListener(_syncChanged);
@@ -44,7 +46,7 @@ class SharingService extends ChangeNotifier {
   Map<String, Set<String>> _people = {};
   Map<String, Set<String>> _files = {};
   static const _fileChunk = 512 * 1024;
-  final _recordings = createRecordingFileStore();
+  final RecordingFileStore _recordings;
   Map<String, String> _keys = {};
   int _preferencesRevision = 0;
   final conflicts = <String, SharedStoryMerge>{};
@@ -176,6 +178,9 @@ class SharingService extends ChangeNotifier {
     _preferencesRevision = data['preferencesRevision'];
     selections = (preferences['stories'] as Map? ?? {}).map((key, value) =>
         MapEntry(key as String, StoryShareSelection.fromJson(value)));
+    for (final grant in outgoing.where((grant) => grant.collection)) {
+      selections.putIfAbsent(grant.id, StoryShareSelection.allStories);
+    }
     recipientSets = (preferences['sets'] as Map? ?? {})
         .map((key, value) => MapEntry(key as String, List<String>.from(value)));
     _people = (preferences['people'] as Map? ?? {})
@@ -195,7 +200,11 @@ class SharingService extends ChangeNotifier {
     final envelope = _keys[keyId];
     if (envelope == null) throw const SharingFailure('share_key_missing');
     final json = await _account.decryptJson(envelope);
-    if (json['shareId'] != keyId) {
+    final context =
+        grant?.data['returnFor'] != null && grant?.data['keyId'] == null
+            ? "return:${grant!.data['returnFor']}"
+            : keyId;
+    if (json['shareId'] != context) {
       throw const FormatException('Sharing key context mismatch');
     }
     return ShareCrypto.decodeKey(json['key']);
@@ -220,7 +229,7 @@ class SharingService extends ChangeNotifier {
         .url(auth.baseUrl);
   }
 
-  Future<({Uri uri, ShareGrant grant})> invite(String permission, String? email,
+  Future<({Uri uri, ShareGrant grant})> invite(String? email,
       {bool sendEmail = false}) async {
     final id = const Uuid().v4();
     final secret = ShareCrypto.newKey();
@@ -228,7 +237,8 @@ class SharingService extends ChangeNotifier {
     final envelope = await _protectKey(id, key, secret: secret);
     final grant = ShareGrant(await _request('/invites', {
       'id': id,
-      'permission': permission,
+      'permission': 'view',
+      'returnAccountKey': await _returnEnvelope(id, secret),
       'expectedEmail': email,
       'ownerKey': envelope,
       'keyProof': ShareCrypto.keyProof(key),
@@ -241,7 +251,15 @@ class SharingService extends ChangeNotifier {
   Future<Map<String, dynamic>> preview(String id) async =>
       await _request('/invites/$id');
 
-  Future<void> requestAccess(InviteLink link, {bool sponsor = false}) async {
+  Future<String> _returnEnvelope(String invite, Uint8List secret) {
+    final context = 'return:$invite';
+    return _protectKey(context, ShareCrypto.deriveShareKey(secret, context));
+  }
+
+  Future<void> requestAccess(InviteLink link,
+      {bool sponsor = false,
+      bool shareBack = false,
+      bool collectionInvite = false}) async {
     final secret = link.secret;
     if (secret == null) throw const SharingFailure('share_key_missing');
     final key = ShareCrypto.deriveShareKey(secret, link.id);
@@ -249,6 +267,9 @@ class SharingService extends ChangeNotifier {
     await _request('/invites/${link.id}/request', {
       'accountKey': envelope,
       'keyProof': ShareCrypto.keyProof(key),
+      if (shareBack || collectionInvite)
+        'returnAccountKey': await _returnEnvelope(link.id, secret),
+      'shareBack': shareBack,
       'wouldSponsor': sponsor
     });
     InviteLink.clear();
@@ -306,6 +327,12 @@ class SharingService extends ChangeNotifier {
     await refresh(publish: false);
   }
 
+  Future<void> shareBack(ShareGrant incoming) async {
+    await _request(
+        '/owners/${incoming.owner}/invites/${incoming.id}/share-back', {});
+    await refresh();
+  }
+
   Future<void> revoke(ShareGrant grant) async {
     await _request(
         '/owners/${grant.owner ?? userId}/invites/${grant.id}/revoke', {});
@@ -352,6 +379,16 @@ class SharingService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Set<String> get newStoryRecipients => {
+        for (final grant in outgoing)
+          if (grant.isActive &&
+              selections[grant.id]
+                      ?.rules
+                      .any((r) => r.query.isEmpty && r.personId == null) ==
+                  true)
+            grant.id,
+      };
+
   Set<String> storyRecipients(Event event) => {
         for (final grant in outgoing)
           if (grant.isActive && selections[grant.id]?.contains(event) == true)
@@ -361,7 +398,9 @@ class SharingService extends ChangeNotifier {
   Future<void> shareStory(Event event, Set<String> selected) async {
     for (final grant in outgoing.where((item) =>
         item.isActive ||
-        (selected.isEmpty && ['invited', 'requested'].contains(item.status)))) {
+        (selected.isEmpty &&
+            ['invited', 'requested', 'awaitingApproval']
+                .contains(item.status)))) {
       final selection =
           selections.putIfAbsent(grant.id, StoryShareSelection.new);
       if (selected.contains(grant.id)) {
@@ -484,8 +523,22 @@ class SharingService extends ChangeNotifier {
     final key = await _recordKey(header);
     final plain = await ShareCrypto.open(
         key, _payloadContext(header), remote['ciphertext']);
-    return SharedEntry(
-        header, jsonDecode(utf8.decode(plain)) as Map<String, dynamic>);
+    final data = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+    for (final item in (header['files'] as Map? ?? {}).entries) {
+      final manifest = item.value as Map;
+      if (manifest['metadata'] is! String) continue;
+      final metadata = await ShareCrypto.open(
+          key,
+          [
+            'attachment',
+            ..._payloadContext(header),
+            item.key,
+            manifest['upload']
+          ],
+          manifest['metadata']);
+      (data['event']['files'] as List).add(jsonDecode(utf8.decode(metadata)));
+    }
+    return SharedEntry(header, data);
   }
 
   Future<void> _publishSelections() async {
@@ -567,11 +620,16 @@ class SharingService extends ChangeNotifier {
             latest.description != event.description) {
           await db.saveEvent(latest);
         }
-        final data = _storyData(latest, places[latest.placeId]);
+        final data = _storyData(latest, places[latest.placeId],
+            files: selectedFiles(latest));
         final publish = old == null ||
             jsonEncode(data) != jsonEncode(old.data) ||
             !setEquals(desired, old.wraps.keys.toSet()) ||
-            old.needsRotation;
+            old.needsRotation ||
+            ((old.header['files'] as Map?)?.values.any((file) =>
+                    (file['collectionOnly'] == true) !=
+                    !_files.containsKey(event.id)) ??
+                false);
         if (publish) {
           await _write(
               owner: userId,
@@ -631,7 +689,17 @@ class SharingService extends ChangeNotifier {
     }
   }
 
-  Set<String> selectedFiles(String id) => _files[id] ?? {};
+  Set<String> selectedFiles(Event story) {
+    final explicit = _files[story.id];
+    if (explicit != null) return explicit;
+    if (!outgoing.any((grant) =>
+        grant.collection &&
+        grant.isActive &&
+        selections[grant.id]?.contains(story) == true)) {
+      return {};
+    }
+    return shareableFiles(story).map((file) => file.id).toSet();
+  }
 
   Future<void> shareFiles(Event story, Set<String> files) async {
     _files[story.id] = {...files};
@@ -734,12 +802,14 @@ class SharingService extends ChangeNotifier {
     return {'upload': upload, 'size': size, 'chunks': index};
   }
 
-  Map<String, dynamic> _storyData(Event event, Place? place) => {
+  Map<String, dynamic> _storyData(Event event, Place? place,
+          {Set<String> files = const {}}) =>
+      {
         'authorName': auth.userName ?? '',
         'event': event.toJson()
           ..['files'] = [
             for (final file in shareableFiles(event)
-                .where((file) => selectedFiles(event.id).contains(file.id)))
+                .where((file) => files.contains(file.id)))
               file.toJson()..['filePath'] = '',
           ],
         if (place != null) 'place': place.toJson(),
@@ -811,15 +881,38 @@ class SharingService extends ChangeNotifier {
       for (final item in (data['event'] as Map)['files'] as List) {
         final file = AttachedFile.fromJson(Map<String, dynamic>.from(item));
         final existing = (previous?.header['files'] as Map?)?[file.id];
-        files[file.id] = existing != null && !rotate
+        final manifest = existing != null && !rotate
             ? existing
             : await _uploadFile(header, key, file, previous);
+        final collectionOnly = !_files.containsKey(id);
+        files[file.id] = {
+          ...Map<String, dynamic>.from(manifest),
+          'collectionOnly': collectionOnly,
+          'metadata': collectionOnly
+              ? await ShareCrypto.seal(
+                  key,
+                  [
+                    'attachment',
+                    ..._payloadContext(header),
+                    file.id,
+                    manifest['upload']
+                  ],
+                  utf8.encode(jsonEncode(item)))
+              : null,
+        };
       }
     }
+    // Readers of older selective grants receive only explicitly shared file metadata.
+    final payload = files.values.any((file) => file['collectionOnly'] == true)
+        ? {
+            ...data,
+            'event': {...data['event'], 'files': <dynamic>[]}
+          }
+        : data;
     final ciphertext = deleted
         ? ''
         : await ShareCrypto.seal(
-            key, _payloadContext(header), utf8.encode(jsonEncode(data)));
+            key, _payloadContext(header), utf8.encode(jsonEncode(payload)));
     await _request('/owners/$owner/records', {
       'id': id,
       'kind': kind,
@@ -917,6 +1010,11 @@ class SharingService extends ChangeNotifier {
         final coordinates = item.key.split('/');
         try {
           final shared = await _readEntry(coordinates[0], coordinates[1]);
+          if (shared.author != userId) {
+            edits.remove(item.key);
+            conflicts.remove(item.key);
+            continue;
+          }
           if (shared.story == null || shared.permission != 'edit') continue;
           final remote = shared.story!.toJson();
           final merge = SharedStoryMerge.compare(

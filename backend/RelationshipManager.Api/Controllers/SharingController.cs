@@ -81,6 +81,9 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
     public Task<IActionResult> Permission(Guid invite, ChangeSharePermission request) =>
         Run(async actor => await sharing.Permission(actor, invite, request.Permission));
 
+    [HttpPost("owners/{owner:guid}/invites/{invite:guid}/share-back")]
+    public Task<IActionResult> ShareBack(Guid owner, Guid invite) => Run(async actor => await sharing.ShareBack(actor, owner, invite));
+
     [HttpPost("owners/{owner:guid}/invites/{invite:guid}/revoke")]
     public Task<IActionResult> Revoke(Guid owner, Guid invite) => Run(async actor => await sharing.Revoke(actor, owner, invite));
 

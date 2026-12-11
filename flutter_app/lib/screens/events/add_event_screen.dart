@@ -38,10 +38,11 @@ class AddEventScreen extends StatefulWidget {
   /// real RecorderController built from the app's services.
   final RecorderController? recorderController;
   final String? initialTitle;
+  final ({String owner, String story})? perspectiveOn;
   final List<String> initialParticipantIds;
 
   const AddEventScreen({super.key, this.existingEvent, this.recorderController,
-    this.initialTitle, this.initialParticipantIds = const []});
+    this.initialTitle, this.perspectiveOn, this.initialParticipantIds = const []});
 
   @override
   State<AddEventScreen> createState() => _AddEventScreenState();
@@ -70,7 +71,9 @@ class _AddEventScreenState extends State<AddEventScreen> {
   bool _isTranscribingNow = false;
   bool _hasFailedTranscription = false;
   DatePrecision _datePrecision = DatePrecision.time;
-  String get _draftKey => 'story:${widget.existingEvent?.id ?? "new"}';
+  String get _draftKey => widget.perspectiveOn != null
+      ? 'perspective:${widget.perspectiveOn!.owner}/${widget.perspectiveOn!.story}'
+      : 'story:${widget.existingEvent?.id ?? "new"}';
   final List<AttachedFile> _photos = [];
 
   late final RecorderController _recorder;
@@ -81,7 +84,8 @@ class _AddEventScreenState extends State<AddEventScreen> {
   @override
   void initState() {
     super.initState();
-    _draftEvent = widget.existingEvent ?? Event(title: '', dateTime: _dateTime);
+    _draftEvent = widget.existingEvent ?? Event(title: '', dateTime: _dateTime,
+        perspectiveOnOwner: widget.perspectiveOn?.owner, perspectiveOnStory: widget.perspectiveOn?.story);
     if (widget.existingEvent != null) {
       final e = widget.existingEvent!;
       _titleController.text = e.title;
@@ -412,7 +416,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
       final event = _currentEvent(title: title, participants: participantIds)
         ..updatedAt = DateTime.now();
 
-      await db.saveEvent(event);
+      if (!mounted && _storyAudience != null) return false;
       if (mounted && _storyAudience != null) {
         try {
           await context.read<SharingService?>()?.shareStory(event, _storyAudience!);
@@ -422,6 +426,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
           return false;
         }
       }
+      await db.saveEvent(event);
       await _peoplePicker.saveInformation(event);
 
       final pending = _pendingRecording;
@@ -492,7 +497,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            StoryAudienceTile(story: widget.existingEvent, selected: _storyAudience, beforeSignIn: _saveDraft,
+            StoryAudienceTile(story: _currentEvent(), selected: _storyAudience, beforeSignIn: _saveDraft,
               onChanged: (value) => setState(() => _storyAudience = value)),
             if (_draftRestored) Text(l10n.storyDraftRestored),
             Text(l10n.storyAudioFirstTitle,

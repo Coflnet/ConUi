@@ -67,6 +67,28 @@ void main() {
     expect(rule.matches(mentioned), isFalse);
   });
 
+  test(
+      'a collection includes existing and future stories until explicitly excluded',
+      () {
+    final selection = StoryShareSelection.allStories();
+    final original = Event(title: 'Original', dateTime: DateTime(2026));
+    final answer = Event(
+        title: 'My perspective',
+        dateTime: DateTime(2027),
+        perspectiveOnOwner: 'a',
+        perspectiveOnStory: original.id);
+    expect(selection.contains(original), isTrue);
+    expect(selection.contains(answer), isTrue);
+    final restored =
+        Event.fromJson(answer.copyWith(title: 'Our walk').toJson());
+    expect(restored.perspectiveOnOwner, 'a');
+    expect(restored.perspectiveOnStory, original.id);
+    selection.excluded.add(answer.id);
+    expect(StoryShareSelection.fromJson(selection.toJson()).contains(restored),
+        isFalse);
+    expect(StoryShareSelection().contains(original), isFalse);
+  });
+
   test('offline edits merge independent fields and preserve competing values',
       () {
     final base = {'title': 'A walk', 'description': 'Old notes'};
