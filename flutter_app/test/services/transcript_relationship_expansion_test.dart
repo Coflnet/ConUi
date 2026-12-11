@@ -66,6 +66,156 @@ void main() {
     ]);
   });
 
+  test('explicit next-door neighbours work in both directions', () {
+    for (final text in [
+      'Anna and Ben live next door to each other.',
+      'Anna and Ben are next-door neighbours.',
+      'Anna and Ben are next door neighbors.',
+      'Anna und Ben wohnen direkt nebeneinander.',
+      'Anna is neighbors with Ben.',
+      'Anna wohnt neben Ben.',
+      'Anna lives next door to Ben. Ben wohnt direkt neben Anna.',
+    ]) {
+      expect(triples(text), [('Anna', RelationshipType.neighbour, 'Ben')],
+          reason: text);
+    }
+    for (final text in [
+      'Anna und Ben wohnen in Bonn.',
+      'Anna wohnt nicht neben Ben.',
+      'Anna wohnt neben dem Bahnhof.',
+      'Anna lives next door to the school.',
+      'Anna lived next door to Ben.',
+    ]) {
+      expect(triples(text), isEmpty, reason: text);
+    }
+  });
+
+  test('explicit nicknames keep the owner and reject conflicting identities',
+      () {
+    for (final text in [
+      'Annas Spitzname ist Anni.',
+      'Anna wird auch Anni genannt.',
+      'Anna’s nickname is “Anni”.',
+      'Anna, also known as Anni.',
+      'Anna aka Anni.',
+    ]) {
+      final fact = extractTranscriptConnections(text, []).facts.single;
+      expect((
+        fact.personName,
+        fact.value,
+        fact.isNickname
+      ), (
+        'Anna',
+        'Anni',
+        true
+      ), reason: text);
+    }
+    for (final text in [
+      'Anna wird Anni.',
+      'Anna is not nicknamed Anni.',
+      'Anna, genannt Anni?',
+      'My dog Anna is nicknamed Anni.',
+      'Anna aka Anni. Annette aka Anni.',
+      'His nickname is Anni.',
+    ]) {
+      expect(extractTranscriptConnections(text, []).facts, isEmpty,
+          reason: text);
+    }
+    expect(
+        extractTranscriptConnections('Anna aka Anni.', [
+          Person(name: 'Annette', aliases: ['Anni'])
+        ]).facts,
+        isEmpty);
+  });
+
+  test('named relatives carry their own facts and further relationships', () {
+    for (final text in [
+      'Anna’s daughter Clara works at Zeta and is married to David.',
+      'Annas Tochter Clara arbeitet bei Zeta und ist mit David verheiratet.',
+    ]) {
+      final result = extractTranscriptConnections(text, []);
+      expect(triples(text), [
+        ('Clara', RelationshipType.child, 'Anna'),
+        ('Clara', RelationshipType.spouse, 'David'),
+      ]);
+      expect(result.facts.single.personName, 'Clara');
+      expect(result.facts.single.value, 'Zeta');
+      for (final c in result.connections) {
+        expect(text, contains(c.sourceText));
+      }
+    }
+    for (final text in [
+      "Ben's mother is called Anna.",
+      'Ben’s mother is named Anna.',
+      'Bens Mutter heißt Anna.',
+      'Bens Mutter heisst Anna.',
+    ]) {
+      expect(triples(text), [('Anna', RelationshipType.parent, 'Ben')]);
+    }
+    for (final text in [
+      'Ben’s parents are Anna and Clara.',
+      'Bens Eltern heißen Anna und Clara.',
+    ]) {
+      expect(triples(text), [
+        ('Anna', RelationshipType.parent, 'Ben'),
+        ('Clara', RelationshipType.parent, 'Ben'),
+      ]);
+    }
+  });
+
+  test('shared named children fill both parents without guessing marriage', () {
+    for (final text in [
+      'Anna and Ben have two children, Clara and David.',
+      'Anna und Ben haben 2 Kinder: Clara und David.',
+      'Anna and Ben have a daughter Clara and a son David.',
+      'Anna und Ben haben eine Tochter namens Clara und einen Sohn namens David.',
+      'Anna and Ben are married and have two children named Clara and David.',
+      'Anna und Ben sind verheiratet und haben zwei Kinder namens Clara und David.',
+    ]) {
+      expect(
+          triples(text),
+          [
+            if (text.contains('married') || text.contains('verheiratet'))
+              ('Anna', RelationshipType.spouse, 'Ben'),
+            for (final child in ['Clara', 'David'])
+              for (final parent in ['Anna', 'Ben'])
+                (child, RelationshipType.child, parent),
+          ],
+          reason: text);
+    }
+  });
+
+  test('spoken grandparent and best friend introductions keep the named head',
+      () {
+    final story = extractTranscriptConnections(
+        'Anna’s grandma Clara, who lives in Bonn. Bens bester Freund David.',
+        []);
+    expect(
+        story.connections.map((c) => (c.person1Name, c.type, c.person2Name)), [
+      ('Clara', RelationshipType.grandparent, 'Anna'),
+      ('David', RelationshipType.friend, 'Ben'),
+    ]);
+    expect(story.facts.single.personName, 'Clara');
+    expect(triples('Clara und David sind beste Freunde.'),
+        [('Clara', RelationshipType.friend, 'David')]);
+  });
+
+  test('incomplete lists and uncertain ownership do not fill links', () {
+    for (final text in [
+      'Anna and Ben have three children named Clara and David.',
+      'Anna und Ben haben zwei Kinder namens Clara.',
+      'Anna and Ben have a friend named Clara.',
+      'Anna und Ben haben vielleicht eine Tochter namens Clara.',
+      'Anna’s daughter Clara might work at Zeta.',
+      'Bens Mutter heißt nicht Anna.',
+      'His daughter Clara works at Zeta.',
+      'Her parents are Anna and Ben.',
+      'Anna has a dog called Clara.',
+    ]) {
+      expect(triples(text), isEmpty, reason: text);
+    }
+  });
+
   test('bounded lists use a common endpoint or explicit collective role', () {
     expect(triples('Anna is the parent of Ben, Clara and David.'), [
       ('Anna', RelationshipType.parent, 'Ben'),

@@ -108,24 +108,14 @@ COPY --from=flutter-test /web/pubspec.yaml /flutter-test.ok
 ########################################################################################
 # Final stage - ASP.NET Core 8 runtime + published backend + built web app
 #
-# Base image choice (compared 2026-09-28 with `trivy image --severity HIGH,CRITICAL
-# --ignore-unfixed`, 0 findings for all four candidates at that time):
-#   - mcr.microsoft.com/dotnet/aspnet:8.0            Debian bookworm, ~90MB, full shell+apt
-#   - mcr.microsoft.com/dotnet/aspnet:8.0-alpine      Alpine 3.24,     ~48MB, shell+apk, root by default
-#   - mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled        Ubuntu 24.04 "chiseled" distroless, ~49MB
-#   - mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled-extra  same + ICU/tzdata,                  ~65MB
-#
-# noble-chiseled (non-extra) wins: no shell, no package manager, nothing beyond the .NET runtime
-# and its native dependencies (libssl.so.3/libcrypto.so.3 are present, which this app needs for
-# the Cassandra client-certificate/.pfx TLS used in production - verified by inspecting the
-# image's file list). It already ships a non-root "app" user at fixed uid/gid 1654 (the same
-# user the existing backend/RelationshipManager.Api/Dockerfile relies on for local dev), and it
-# runs .NET in globalization-invariant mode by default (DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
-# is baked into the image env). That matches this backend: it never uses CultureInfo,
-# TimeZoneInfo, or culture-sensitive parsing/formatting - the only date handling is
-# DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() (culture-independent) - so the ICU and timezone
-# database -extra adds are not needed, and -noble-chiseled's smaller surface is strictly better.
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled@sha256:d8d1c7a3c308253e99d4da20f31ce49f9a4c99e78d9e939db7ad901609057a42 AS final
+# Use package-managed Noble until the chiseled .NET 8 base includes the
+# patched libc6. Keep the same non-root UID and globalization settings.
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble@sha256:fb50a3d0efad014b4fa8ee85fa498818172e38216cc73742821319f9db827bb2 AS final
+RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update --error-on=any \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
 WORKDIR /app
 
 ENV ASPNETCORE_URLS=http://+:8000
@@ -134,9 +124,6 @@ EXPOSE 8000
 COPY --from=build /app/publish .
 COPY --from=web /web/build/web ./wwwroot
 
-# The base image ships uid/gid 1654 as "app" (see comment above); pin the numeric id explicitly
-# rather than relying on name resolution, since there are no shell/nsswitch tools in this image to
-# introspect it at runtime.
 USER 1654:1654
 
 ENTRYPOINT ["dotnet", "RelationshipManager.Api.dll"]

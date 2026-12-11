@@ -21,12 +21,14 @@ class TranscriptPersonFact {
   final String value;
   final String sourceText;
   final bool isCompany;
+  final bool isNickname;
 
   const TranscriptPersonFact(
       {required this.personName,
       required this.value,
       required this.sourceText,
-      this.isCompany = false});
+      this.isCompany = false,
+      this.isNickname = false});
 }
 
 class TranscriptConnections {
@@ -101,6 +103,8 @@ TranscriptConnections extractTranscriptConnections(
     known.add(normalizedPersonName(person.name).split(' ').first);
   }
   final relation = transcriptRelationshipPattern;
+  RelationshipType roleType(String word) =>
+      transcriptRelationshipWords[normalizedPersonName(word)]!;
   final namedRole = _pattern(
       '^(?:my|our|your|his|her|their|mein(?:e[nmrs]?)?|dein(?:e[nmrs]?)?|sein(?:e[nmrs]?)?|ihr(?:e[nmrs]?)?|unser(?:e[nmrs]?)?|euer|eure[nmrs]?)\\s+(?:$relation)(?:\\s+|\$)');
   final capitalized = RegExp(
@@ -189,35 +193,62 @@ TranscriptConnections extractTranscriptConnections(
   }
 
   final seenFacts = <String>{};
-  void fact(String name, String value, String source, {bool company = false}) {
-    if (seenFacts
-        .add('${identity(name)}|$company|${normalizedPersonName(value)}')) {
+  void fact(String name, String value, String source,
+      {bool company = false, bool nickname = false}) {
+    if (seenFacts.add(
+        '${identity(name)}|$company|$nickname|${normalizedPersonName(value)}')) {
       facts.add(TranscriptPersonFact(
           personName: name,
           value: value,
           sourceText: source,
-          isCompany: company));
+          isCompany: company,
+          isNickname: nickname));
     }
   }
 
   final direct = _pattern(
       '^(.*?)\\s+(?:is|ist|are|sind)\\s+(?:(?:the|a|an|der|die|das|ein|eine)\\s+)?($relation)\\s+(?:of|von)\\s+(.+?)(?:\\s+ist)?\$');
   const ownership = r"(?:[’']s|s|[’'])";
+  final nickname = _pattern(r'^(?!(?:his|hers|its|ours|yours|theirs)\b)(.+?)'
+      r"(?:['’]s\s+nickname\s+is|(?:s|['’])\s+Spitzname\s+ist|"
+      r',?\s+(?:aka|alias|auch\s+genannt|genannt|also\s+known\s+as|'
+      r'(?:is\s+)?nicknamed|is\s+also\s+called|wird(?:\s+auch)?(?=\s+\S+\s+genannt\b)))\s+'
+      r'["“„«]?([^\s,!"“”„»]+)["”“»]?(?:\s+genannt)?(?=,|$)');
   final possessive = _pattern('^(.*?)\\s+(?:is|ist)\\s+'
       r'(?!(?:his|hers|its|ours|yours|theirs)\b)'
       '(.+?)$ownership\\s+($relation)\$');
-  final reversePossessive =
-      _pattern(r'^(?!(?:his|hers|its|ours|yours|theirs)\b)'
-          '(.+?)$ownership\\s+($relation)\\s+(?:is|ist)\\s+(.+)\$');
+  final ownedRole = r'^(?!(?:his|hers|its|ours|yours|theirs)\b)'
+      '(.+?)$ownership\\s+(?<role>$relation)\\s+';
+  final reversePossessive = _pattern(ownedRole +
+      r'(?:(?:is|are)(?:\s+(?:named|called))?|ist|sind|hei(?:ß|ss)(?:t|en))\s+(?<holders>.+)$');
   final appositive = _pattern(
       '^(.+?),\\s*((?:(?:the|a|an|der|die|das|ein|eine)\\s+)?(?:$relation)\\s+(?:of|von)\\s+[^,]+|[^,]+$ownership\\s+(?:$relation))(?=,|\$)');
   final paired = _pattern(
-      '^(.*?)\\s+(?:and|und)\\s+(.+?)\\s+(?:are|sind)\\s+(${transcriptRelationshipPlurals.keys.join('|')})\$');
+      '^(.*?)\\s+(?:and|und)\\s+(.+?)\\s+(?:are|sind)\\s+(${transcriptRelationshipPlurals.keys.join('|')})'
+      r'(?:,?\s+(?:and|und)\s+((?:have|haben)\s+.+))?$');
   final married = _pattern(
       r'^(.*?)\s+(?:is\s+married\s+to\s+(.+)|ist\s+mit\s+(.+)\s+verheiratet)$');
+  const counts = {
+    'two': 2,
+    'zwei': 2,
+    'three': 3,
+    'drei': 3,
+    'four': 4,
+    'vier': 4
+  };
   final hasRole = _pattern(
-      '^(.*?)\\s+(?:has|hat|have|haben)\\s+(?:(?:a|an|einen?|eine)\\s+)?($relation)\\s+(?:(?:named|called|namens)\\s+)?(.+)\$');
+      '^(.*?)\\s+(has|hat|have|haben)\\s+(?:(?:a|an|einen?|eine|(?<count>'
+      '${counts.keys.join('|')}|[2-4]))\\s+)?(?<role>$relation)[:,]?\\s+'
+      r'(?:(?:named|called|namens)\s+)?(?<holders>.+)$');
+  final nextChild = _pattern(
+      r'\s+(?:and|und)\s+(?:a\s+(?:son|daughter)|einen\s+Sohn|eine\s+Tochter)\s+'
+      r'(?:(?:named|called|namens)\s+)?');
   final actions = <(RegExp, RelationshipType)>[
+    (
+      _pattern(r'^(.*?)\s+(?:lives\s+next\s+door\s+to|is\s+neighbou?rs\s+with|'
+          r'wohnt\s+(?:direkt\s+)?neben)\s+(.+)$'),
+      RelationshipType.neighbour
+    ),
     (
       _pattern(
           r'^(.*?)\s+(?:is\s+friends\s+with|ist\s+befreundet\s+mit)\s+(.+)$'),
@@ -283,6 +314,12 @@ TranscriptConnections extractTranscriptConnections(
   final mutualActions = <(RegExp, RelationshipType)>[
     (
       _pattern(
+          r'^(.*?)\s+(?:and|und)\s+(.+?)\s+(?:live\s+next\s+door\s+to\s+each\s+other|'
+          r'wohnen\s+(?:direkt\s+)?nebeneinander)$'),
+      RelationshipType.neighbour
+    ),
+    (
+      _pattern(
           r'^(.*?)\s+(?:and|und)\s+(.+?)\s+(?:work\s+together|arbeiten\s+zusammen)$'),
       RelationshipType.colleague
     ),
@@ -338,6 +375,7 @@ TranscriptConnections extractTranscriptConnections(
       r'was|wurde|mentors|adopted|adoptiert|adoptierte|teaches|unterrichtet|reports|berichtet|knows|kennt|betreut)\b';
   const predicate = '(?:$finitePredicate|(?:bei|in)\\b)';
   final explicitStart = _pattern('^(.+?)\\s+$finitePredicate');
+  final namedSubject = _pattern('$ownedRole(.+?)(?=\\s+$finitePredicate|\$)');
   final implicitStart = _pattern('^(?:$finitePredicate|bei\\s+|'
       'in\\s+.+\\s+(?:wohnt|wohnte)\\b|'
       '(?:(?:the|a|an|der|die|das|ein|eine)\\s+)?(?:$relation)\\s+(?:of|von)\\s+)');
@@ -362,6 +400,23 @@ TranscriptConnections extractTranscriptConnections(
     }
     if (uncertain.hasMatch(body)) continue;
     final clauses = <(String, String, bool)>[];
+    String? subject;
+    final alias = nickname.firstMatch(body);
+    if (alias != null) {
+      final name = personName(alias.group(1)!);
+      final nick = personName(alias.group(2)!);
+      if (name != null && nick != null) {
+        subject = name;
+        if (normalizedPersonName(name).split(' ').first != normalizedPersonName(nick) &&
+            (!known.contains(normalizedPersonName(nick)) ||
+                identity(name) == identity(nick))) {
+          fact(name, nick, alias.group(0)!, nickname: true);
+        }
+        body = body.substring(alias.end);
+        if (body.isEmpty) continue;
+        body = body.substring(1).trim();
+      }
+    }
     final pair = paired.firstMatch(body);
     final apposition = appositive.firstMatch(body);
     if (corrected != null) {
@@ -395,6 +450,9 @@ TranscriptConnections extractTranscriptConnections(
           }
         }
       }
+      if (members.length == 2 && pair.group(4) != null) {
+        clauses.add(('${members.join(' and ')} ${pair.group(4)}', body, false));
+      }
       body = '';
     } else if (apposition != null && personName(apposition.group(1)!) != null) {
       clauses.add((
@@ -420,8 +478,7 @@ TranscriptConnections extractTranscriptConnections(
     }
     final raw = body.substring(start).trim();
     clauses.add((raw, raw, false));
-    String? subject;
-    String? antecedent;
+    String? antecedent = subject;
     for (final (raw, source, isAppositive) in clauses) {
       if (source.isEmpty) continue;
       var clause = raw.replaceFirst(_pattern(r'^(?:aber|but)\s+'), '');
@@ -455,6 +512,22 @@ TranscriptConnections extractTranscriptConnections(
           _pattern(r'\bchef\b').hasMatch(clause)) {
         continue;
       }
+      // In "Ben's daughter Clara works at Zeta", Clara is both the
+      // role holder and the subject of the remaining assertion.
+      final introduction = namedSubject.firstMatch(clause);
+      if (introduction != null) {
+        final owner = personName(introduction.group(1)!);
+        final holder = personName(introduction.group(3)!);
+        if (owner != null && holder != null) {
+          connect(holder, owner, roleType(introduction.namedGroup('role')!),
+              source);
+          if (introduction.end == clause.length) {
+            subject = antecedent = holder;
+            continue;
+          }
+          clause = '$holder${clause.substring(introduction.end)}';
+        }
+      }
       var expanded = false;
       String? expandedSubject;
       String? expandedAntecedent;
@@ -466,8 +539,7 @@ TranscriptConnections extractTranscriptConnections(
             objects != null &&
             (subjects.length > 1 || objects.length > 1) &&
             (subjects.length == 1 || objects.length == 1)) {
-          final type = transcriptRelationshipWords[
-              listed.group(2)!.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')]!;
+          final type = roleType(listed.group(2)!);
           for (final first in subjects) {
             for (final second in objects) {
               connect(first, second, type, source);
@@ -478,17 +550,33 @@ TranscriptConnections extractTranscriptConnections(
           expanded = true;
         }
       }
-      final held = hasRole.firstMatch(clause);
+      final reverse = reversePossessive.firstMatch(clause);
+      final held = reverse ?? hasRole.firstMatch(clause);
       if (!expanded && held != null) {
-        final owner = personName(held.group(1)!);
-        final holders = names(held.group(3)!);
-        if (owner != null && holders != null) {
-          final type = transcriptRelationshipWords[
-              held.group(2)!.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')]!;
+        final owners = names(held.group(1)!);
+        final type = roleType(held.namedGroup('role')!);
+        final rawHolders = held.namedGroup('holders')!;
+        final holders = names(type == RelationshipType.child
+            ? rawHolders.replaceAll(nextChild, ' and ')
+            : rawHolders);
+        final count =
+            reverse == null ? held.namedGroup('count')?.toLowerCase() : null;
+        // Only a shared child explicitly establishes both parent links.
+        final sharedChild = type == RelationshipType.child &&
+            reverse == null &&
+            _pattern(r'^(have|haben)$').hasMatch(held.group(2)!);
+        if (owners != null &&
+            holders != null &&
+            (owners.length == 1 || (owners.length == 2 && sharedChild)) &&
+            (count == null ||
+                (counts[count] ?? int.tryParse(count)) == holders.length)) {
           for (final holder in holders) {
-            connect(holder, owner, type, source);
+            for (final owner in owners) {
+              connect(holder, owner, type, source);
+            }
           }
-          expandedSubject = owner;
+          final subjects = reverse == null ? owners : holders;
+          expandedSubject = subjects.length == 1 ? subjects.single : null;
           expandedAntecedent = holders.length == 1 ? holders.single : null;
           expanded = true;
         }
@@ -539,28 +627,19 @@ TranscriptConnections extractTranscriptConnections(
           second = personName(match.group(2)!);
           word = match.group(3)!;
         } else {
-          match = reversePossessive.firstMatch(clause);
+          match = married.firstMatch(clause);
           if (match != null) {
-            first = personName(match.group(3)!);
-            second = personName(match.group(1)!);
-            word = match.group(2)!;
-          } else {
-            match = married.firstMatch(clause);
-            if (match != null) {
-              first = personName(match.group(1)!);
-              second = personName((match.group(2) ?? match.group(3))!);
-              word = 'spouse';
-              objectIsAntecedent = true;
-            }
+            first = personName(match.group(1)!);
+            second = personName((match.group(2) ?? match.group(3))!);
+            word = 'spouse';
+            objectIsAntecedent = true;
           }
         }
       }
       if (first != null && second != null && word != null) {
         subject = first;
         antecedent = objectIsAntecedent && !isAppositive ? second : first;
-        final type = transcriptRelationshipWords[
-            word.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')]!;
-        connect(first, second, type, source);
+        connect(first, second, roleType(word), source);
         continue;
       }
       match = employer.firstMatch(clause);
@@ -604,5 +683,12 @@ TranscriptConnections extractTranscriptConnections(
       subject = antecedent = null;
     }
   }
+  // Two people can share a nickname. Never merge them by declaration order.
+  final nicknames = facts.where((f) => f.isNickname).toList();
+  facts.removeWhere((f) =>
+      f.isNickname &&
+      nicknames.any((other) =>
+          identity(other.personName) != identity(f.personName) &&
+          normalizedPersonName(other.value) == normalizedPersonName(f.value)));
   return TranscriptConnections(connections: connections, facts: facts);
 }

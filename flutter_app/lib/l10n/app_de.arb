@@ -183,6 +183,8 @@
   "quickAddDiscard": "Verwerfen",
   "quickAddNeedsTextOrRecording": "Fügen Sie vor dem Speichern Text, eine Aufnahme oder ein Foto hinzu.",
   "quickAddUsingNearbyPlace": "„{name}“ verwenden (in der Nähe)",
+  "storyUseMentionedPlace": "„{name}“ verwenden (im Text erwähnt)",
+  "storyPlaceSelected": "Ort ausgewählt: {name}",
   "quickAddUseDifferentPlace": "Anderen Ort verwenden",
   "quickAddDefaultTitle": "Geschichte vom {date}",
 

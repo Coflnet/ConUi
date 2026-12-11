@@ -15,6 +15,7 @@ import '../../services/dia_region_service.dart';
 import '../../widgets/account_required_dialog.dart';
 import '../../services/person_mentions.dart';
 import '../../widgets/transcript_people_picker.dart';
+import '../../widgets/transcript_place_suggestions.dart';
 import '../../services/story_photo_service.dart';
 import '../../services/local_draft_store.dart';
 import '../../services/interaction_feedback.dart';
@@ -332,9 +333,8 @@ class QuickAddSheetState extends State<QuickAddSheet> {
 
   void _updateNearbyPlace(LatLng point) {
     _nearbyPlace = findNearbyPlace(_allPlaces, point);
-    // Don't second-guess a place the sheet was explicitly opened for (e.g.
-    // the place sheet's "Add story here"); only clear an existing-place
-    // choice the user made themselves via the nearby-place proposal.
+    // Keep places opened explicitly or chosen from the transcript. Only a
+    // nearby proposal can become invalid when the pin changes.
     if (!_placePinned && _nearbyPlace == null && _useExistingPlace != null) {
       _useExistingPlace = null;
     }
@@ -746,6 +746,22 @@ class QuickAddSheetState extends State<QuickAddSheet> {
                 _buildRecordButton(l10n),
                 const SizedBox(height: 12),
                 _buildTextField(l10n),
+                if (_useExistingPlace == null)
+                  TranscriptPlaceSuggestions(
+                    transcript: _textController,
+                    places: _allPlaces,
+                    onSelected: (place) {
+                      if (_isSaving) return;
+                      setState(() {
+                        _placePinned = true;
+                        _useExistingPlace = place;
+                        _placeNameController.text = place.name;
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(l10n.storyPlaceSelected(place.name)),
+                      ));
+                    },
+                  ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: _isPickingPhotos || _isSaving ? null : _pickPhotos,

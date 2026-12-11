@@ -492,6 +492,53 @@ void main() {
     });
   });
 
+  testWidgets('quick add saves a selected place mentioned in the transcript',
+      (tester) async {
+    final db = createTestDatabaseService();
+    final savedPlace = Place(name: 'Willow Park', latitude: 51, longitude: 10);
+    final nearPin = Place(name: 'Near the pin', latitude: 50, longitude: 10);
+    await tester.runAsync(() async {
+      await db.initialize();
+      await db.savePlace(savedPlace);
+      await db.savePlace(nearPin);
+      await db.saveEvent(Event(
+          title: 'Earlier recording', dateTime: DateTime(2026, 12, 1),
+          description: 'We call this place The Willows.',
+          placeId: savedPlace.id));
+    });
+    final recorder = _buildRecorder(
+        capture: FakeAudioCapture(), db: db, tempDir: tempDir);
+    final position = ValueNotifier(const LatLng(50, 10));
+    addTearDown(recorder.dispose);
+    addTearDown(position.dispose);
+    await tester.pumpWidget(_wrap(
+        db, QuickAddSheet(position: position, recorderController: recorder)));
+    await _settle(tester);
+    await _settle(tester);
+    final text = find.widgetWithText(TextField, 'What happened here?');
+    await tester.enterText(text, 'We met at The Willows.');
+    await tester.pump();
+    expect(find.widgetWithText(ActionChip, 'Use "Near the pin" (nearby)'),
+        findsOneWidget);
+    await _pressAsync(
+        tester, find.widgetWithText(ActionChip, 'Use "Willow Park" (mentioned)'));
+    await tester.pump();
+    await tester.enterText(text, 'Later we went Near the pin.');
+    await tester.pump();
+    expect(find.widgetWithText(ActionChip, 'Use "Near the pin" (mentioned)'),
+        findsNothing);
+
+    await _pressAsync(tester, find.widgetWithText(FilledButton, 'Save story'));
+    await _settle(tester);
+    await tester.runAsync(() async {
+      final events = await db.getEvents();
+      expect(events, hasLength(2));
+      expect(events.singleWhere((e) => e.title != 'Earlier recording').placeId,
+          savedPlace.id);
+      expect(await db.getPlaces(), hasLength(2));
+    });
+  });
+
   group('live transcript never overwrites what the user typed', () {
     testWidgets('typed text stays intact and the live transcript is appended after it',
         (tester) async {

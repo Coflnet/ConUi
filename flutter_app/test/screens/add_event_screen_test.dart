@@ -465,6 +465,61 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('story editor saves the selected transcript place', (tester) async {
+    final db = createTestDatabaseService();
+    final willowPark = Place(name: 'Willow Park', latitude: 51, longitude: 10);
+    final oldMill = Place(name: 'Old Mill', latitude: 53, longitude: 10);
+    await tester.runAsync(() async {
+      await db.initialize();
+      await db.savePlace(willowPark);
+      await db.savePlace(oldMill);
+    });
+    addTearDown(() => tester.runAsync(() async {
+          await (await db.database).close();
+          db.dispose();
+        }));
+    final recorder = RecorderController(
+      audioCapture: FakeAudioCapture(),
+      fileStore: NativeRecordingFileStore(baseDirectory: tempDir),
+      database: db,
+      transcriptionClient: TranscriptionClient(
+          baseUrl: 'https://api.example.com', getToken: () => null),
+    );
+    addTearDown(recorder.dispose);
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: ChangeNotifierProvider<DatabaseService>.value(
+        value: db,
+        child: AddEventScreen(
+            initialTitle: 'A story', recorderController: recorder),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.runAsync(db.getPlaces);
+    await tester.pump();
+
+    final description = find.widgetWithText(TextFormField, 'Description');
+    await tester.enterText(description, 'We met at Willow Park.');
+    await tester.pump();
+    final suggestion =
+        find.widgetWithText(ActionChip, 'Use "Willow Park" (mentioned)');
+    tester.widget<ActionChip>(suggestion).onPressed!();
+    await tester.pump();
+    await tester.enterText(description, 'Then we walked past the Old Mill.');
+    await tester.pump();
+    expect(find.widgetWithText(ActionChip, 'Use "Old Mill" (mentioned)'),
+        findsNothing);
+
+    await _pressAsync(tester, find.widgetWithText(TextButton, 'Save'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      expect((await db.getEvents()).single.placeId, willowPark.id);
+      expect(await db.getPlaces(), hasLength(2));
+    });
+  });
+
   testWidgets('saving an active recording draft restores text, people and original audio', (tester) async {
     final db = createTestDatabaseService();
     await tester.runAsync(db.initialize);

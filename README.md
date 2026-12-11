@@ -18,6 +18,12 @@ The [50-case extraction regression set](docs/extraction-suggestion-cases.md) cov
 
 Detection also supports possessives, appositions, explicit named lists, and natural wording such as “Anna teaches Ben” or “Ben reports to Anna”. Family, adoptive, stepfamily, in-law, guardian, mentor, household, school, team, business and employment roles retain their direction and distinct meaning. The [116-case bilingual relationship corpus](docs/relationship-matching-cases.md) checks exact connections, aliases, inverse duplicates and hard negatives alongside the original extraction cases. Questions, negation and uncertain claims do not produce relationship suggestions; each suggestion retains the original wording as evidence. Shared workplaces, addresses and activities alone do not establish a personal relationship, and ambiguous names require a choice before linking.
 
+For example, “Anna and Ben have two children, Clara and David” suggests four child-to-parent links. It adds a spouse link only if the story also states that Anna and Ben are married. “Annas Tochter Clara arbeitet bei Zeta” suggests the same Clara–Anna link and fills Clara’s employer if it is blank. Remove any unwanted suggestions before saving.
+
+“Anna Müller, genannt Anni” and “Anna’s nickname is Anni” suggest a profile nickname. Save the story to reuse it in later recordings. “Anni lives next door to Ben” and “Anni und Ben wohnen nebeneinander” suggest a neighbour relationship. Sharing a town or an address alone is insufficient.
+
+Tap a place suggestion below the transcript to reuse an existing map pin. Suggestions include names explicitly given to the location in earlier saved stories, such as “We call this place The Willows” or “Dieser Ort heißt Seeblick”. A mention alone leaves your chosen location unchanged.
+
 Unfinished forms warn before a browser refresh or tab close; in-app back navigation offers Save draft, Discard or Keep editing.
 
 Microphone capture requests a screen wake lock to prevent automatic dimming and locking, and releases it on stop, failure or disposal. Wake-lock denial does not interrupt recording; manual locking, backgrounding and OS power policy can still suspend capture. Web hiding/closing retains the existing best-effort stop and durable-audio recovery. `deployment/e2e/wake_lock.py` checks real browser acquisition/release plus denied and delayed requests using a synthetic microphone and mocked transcription.

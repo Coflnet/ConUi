@@ -177,25 +177,29 @@ void main() {
         person: ada,
         value: 'Suggested company',
         sourceText: 'Ada works at New Co.',
-        isCompany: true
+        isCompany: true,
+        isNickname: false
       ),
       (
         person: bob,
         value: 'Garage',
         sourceText: 'Bob works at Garage.',
-        isCompany: true
+        isCompany: true,
+        isNickname: false
       ),
       (
         person: bob,
         value: 'new car',
         sourceText: 'Bob bought a new car.',
-        isCompany: false
+        isCompany: false,
+        isNickname: false
       ),
       (
         person: bob,
         value: 'new car',
         sourceText: 'Bob bought a new car.',
-        isCompany: false
+        isCompany: false,
+        isNickname: false
       ),
     ];
     await saveTranscriptInformation(db, story, [], facts);
@@ -217,7 +221,8 @@ void main() {
         person: bob,
         value: 'car sold',
         sourceText: 'Bob sold the car.',
-        isCompany: false
+        isCompany: false,
+        isNickname: false
       ),
     ]);
     expect((await db.getPerson(ada.id))!.storyFacts, {'other': 'Older story'});

@@ -14,6 +14,7 @@ import '../../services/database_service.dart';
 import '../../services/dia_region_service.dart';
 import '../../widgets/account_required_dialog.dart';
 import '../../widgets/transcript_people_picker.dart';
+import '../../widgets/transcript_place_suggestions.dart';
 import '../../services/story_photo_service.dart';
 import '../../services/local_draft_store.dart';
 import '../../services/interaction_feedback.dart';
@@ -57,6 +58,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
   DateTime? _endDateTime;
   List<String> _participantIds = [];
   late final TranscriptPeopleController _peoplePicker;
+  Future<List<Place>>? _places;
   String? _placeId;
   bool _isSaving = false;
   Set<String>? _storyAudience;
@@ -520,6 +522,21 @@ class _AddEventScreenState extends State<AddEventScreen> {
                   labelText: l10n.addEventDescriptionLabel, prefixIcon: const Icon(Icons.note)),
               maxLines: 3,
             ),
+            if (_placeId == null)
+              FutureBuilder<List<Place>>(
+                future: _places ??= context.read<DatabaseService>().getPlaces(),
+                builder: (context, snapshot) => TranscriptPlaceSuggestions(
+                  transcript: _descriptionController,
+                  places: snapshot.data ?? const [],
+                  onSelected: (place) {
+                    if (_isSaving) return;
+                    setState(() => _placeId = place.id);
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(l10n.storyPlaceSelected(place.name)),
+                    ));
+                  },
+                ),
+              ),
             const SizedBox(height: 16),
             TranscriptPeoplePicker(controller: _peoplePicker, selectedIds: _participantIds.toSet()),
             const SizedBox(height: 16),
@@ -935,7 +952,12 @@ class _AddEventScreenState extends State<AddEventScreen> {
       longitude: position.longitude,
     );
     await db.savePlace(place);
-    if (mounted) setState(() => _placeId = place.id);
+    if (mounted) {
+      setState(() {
+        _placeId = place.id;
+        _places = null;
+      });
+    }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(

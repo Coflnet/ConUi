@@ -48,7 +48,7 @@ List<PersonMention> extractPersonMentions(String text, List<Person> people) {
   final possessive = RegExp(
       r"^(?:['’]s?(?:$|[^\p{L}\p{M}\p{N}'’\-])|s\s+(?:" +
           transcriptHumanRolePattern +
-          r')\b)',
+          r'|Spitzname)\b)',
       caseSensitive: false,
       unicode: true);
   final occurrences = <_Occurrence>[];
@@ -74,7 +74,7 @@ List<PersonMention> extractPersonMentions(String text, List<Person> people) {
 
   final cues = RegExp(
       '\\b(?:$transcriptHumanRolePattern|'
-      r'herr|frau|grandma|grandpa|mr\.?|mrs\.?|ms\.?|named|called|namens|heißt|heisst)\s+',
+      r'herr|frau|mr\.?|mrs\.?|ms\.?|named|called|namens|heißt|heisst)\s+',
       caseSensitive: false,
       unicode: true);
   const capitalized = r"\p{Lu}[\p{L}\p{M}]*(?:[-'’]\p{L}[\p{L}\p{M}]*)*";
@@ -120,6 +120,8 @@ List<PersonMention> extractPersonMentions(String text, List<Person> people) {
 
   for (final cue in cues.allMatches(text)) {
     if (!boundary(cue.start - 1)) continue;
+    if (RegExp(r'\b(?:this place is|dieser ort)\s+$', caseSensitive: false)
+        .hasMatch(text.substring(0, cue.start))) continue;
     // A role followed by "of/von" describes a relationship, not a name particle.
     if (!RegExp(r'^(?:herr|frau|mr\.?|mrs\.?|ms\.?)$', caseSensitive: false)
             .hasMatch(cue.group(0)!.trim()) &&

@@ -2,6 +2,7 @@ import '../models/event.dart';
 import '../models/person.dart';
 import '../relationships/relationship_type.dart';
 import 'database_service.dart';
+import 'person_mentions.dart';
 
 /// Persists reviewed, resolved transcript information after its story is saved.
 Future<void> saveTranscriptInformation(
@@ -15,7 +16,14 @@ Future<void> saveTranscriptInformation(
             String sourceText
           })>
       connections,
-  List<({Person person, String value, String sourceText, bool isCompany})>
+  List<
+          ({
+            Person person,
+            String value,
+            String sourceText,
+            bool isCompany,
+            bool isNickname
+          })>
       facts,
 ) async {
   final savedEvent = await db.getEvent(event.id);
@@ -108,13 +116,22 @@ Future<void> saveTranscriptInformation(
         }
       }
     }
-    if ((person.storyFacts[event.id] ?? '') == clauses &&
+    final aliases = [...person.aliases];
+    for (final fact in selected.where((f) => f.isNickname)) {
+      final key = normalizedPersonName(fact.value);
+      if (!people.any((p) => [p.name, p.name.split(' ').first, ...p.aliases]
+          .any((name) => normalizedPersonName(name) == key))) {
+        aliases.add(fact.value);
+      }
+    }
+    if (aliases.length == person.aliases.length &&
+        (person.storyFacts[event.id] ?? '') == clauses &&
         person.company == company) {
       continue;
     }
     final storyFacts = {...person.storyFacts}..remove(event.id);
     if (clauses.isNotEmpty) storyFacts[event.id] = clauses;
-    await db
-        .savePerson(person.copyWith(storyFacts: storyFacts, company: company));
+    await db.savePerson(person.copyWith(
+        storyFacts: storyFacts, company: company, aliases: aliases));
   }
 }

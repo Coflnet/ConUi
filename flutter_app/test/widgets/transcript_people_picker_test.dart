@@ -41,6 +41,52 @@ Future<TranscriptPeopleController> _controller(
 }
 
 void main() {
+  testWidgets('a reviewed nickname resolves neighbours across saved stories',
+      (tester) async {
+    final anna = Person(name: 'Anna Müller', aliases: ['Anne']);
+    final db = await _database(tester, [anna]);
+    final controller = await _controller(tester, db,
+        'Anna Müller, genannt Anni, arbeitet bei Zeta. Anni wohnt neben Ben.');
+    expect(controller.selectedPeople.map((p) => p.name), [anna.name, 'Ben']);
+    expect(controller.connections.single.person1.id, anna.id);
+    expect(controller.facts.singleWhere((f) => f.isNickname).value, 'Anni');
+    await tester.runAsync(() async {
+      expect((await db.getPerson(anna.id))!.aliases, ['Anne']);
+      final ids = await saveStoryPeople(db, await controller.peopleForSave());
+      final story =
+          Event(title: 'Home', dateTime: DateTime(2026), participantIds: ids);
+      await db.saveEvent(story);
+      await controller.saveInformation(story);
+      final saved = (await db.getPerson(anna.id))!;
+      expect(saved.aliases, ['Anne', 'Anni']);
+      expect(saved.company, 'Zeta');
+    });
+    final next = await _controller(tester, db, 'Ben and Anni are neighbours.');
+    expect(next.connections.single.person2.id, anna.id);
+    expect(next.connections.single.type, RelationshipType.neighbour);
+  });
+
+  testWidgets('dismissed nickname is not saved or duplicated as a new person',
+      (tester) async {
+    final db = await _database(tester);
+    final controller =
+        await _controller(tester, db, 'Annas Spitzname ist Anni.');
+    expect(controller.selectedPeople.single.name, 'Anna');
+    controller.text.text += ' Anni wohnt neben Ben.';
+    expect(controller.connections, hasLength(1));
+    controller.dismissFact(controller.facts.single);
+    expect(controller.connections, isEmpty);
+    controller.text.text = 'Annas Spitzname ist Anni.';
+    await tester.runAsync(() async {
+      final ids = await saveStoryPeople(db, await controller.peopleForSave());
+      final story =
+          Event(title: 'Names', dateTime: DateTime(2026), participantIds: ids);
+      await db.saveEvent(story);
+      await controller.saveInformation(story);
+      expect((await db.getPersons()).single.aliases, isEmpty);
+    });
+  });
+
   for (final existing in [false, true]) {
     for (final text in [
       'Jana hat einen Hund namens Milo.',
@@ -245,6 +291,60 @@ void main() {
     expect(controller.connections.last.person1.name, 'Ben');
     expect(controller.connections.last.person2.name, 'Dana');
     expect(controller.facts.singleWhere((f) => f.isCompany).person.name, 'Ben');
+  });
+
+  testWidgets('German child lists deduplicate and save reviewed relationships',
+      (tester) async {
+    final anna = Person(id: 'anna', name: 'Anna Müller');
+    final db = await _database(tester, [anna]);
+    final controller = await _controller(
+        tester,
+        db,
+        'Anna und Ben haben zwei Kinder namens Clara und David. '
+        'Annas Tochter Clara arbeitet bei Zeta.');
+    final names = [anna.name, 'Ben', 'Clara', 'David'];
+    expect(
+        controller.selectedPeople.map((p) => p.name), unorderedEquals(names));
+    expect(
+        controller.connections
+            .map((c) => (c.person1.name, c.type, c.person2.name)),
+        unorderedEquals([
+          ('Clara', RelationshipType.child, anna.name),
+          ('Clara', RelationshipType.child, 'Ben'),
+          ('David', RelationshipType.child, anna.name),
+          ('David', RelationshipType.child, 'Ben'),
+        ]));
+    final claraAnna = controller.connections.singleWhere(
+        (c) => c.person1.name == 'Clara' && c.person2.id == anna.id);
+    final company = controller.facts.singleWhere((f) => f.isCompany);
+    expect((company.person.name, company.value), ('Clara', 'Zeta'));
+    controller.dismissConnection(claraAnna);
+
+    await tester.runAsync(() async {
+      expect((await db.getPersons()).map((p) => p.id), [anna.id]);
+      expect(await db.getConnections(), isEmpty);
+      final ids = await saveStoryPeople(db, await controller.peopleForSave());
+      expect(ids, contains(anna.id));
+      final story = Event(
+          title: 'Family',
+          dateTime: DateTime(2026, 10, 4),
+          participantIds: ids);
+      await db.saveEvent(story);
+      await controller.saveInformation(story);
+      final savedPeople = await db.getPersons();
+      expect(savedPeople.map((p) => p.name), unorderedEquals(names));
+      final people = {for (final p in savedPeople) p.name: p};
+      expect(people['Clara']!.company, 'Zeta');
+      final connections = await db.getConnectionsForEvent(story.id);
+      expect(
+          connections
+              .map((c) => (c.person1Id, c.relationshipType, c.person2Id)),
+          unorderedEquals([
+            (people['Clara']!.id, 'child', people['Ben']!.id),
+            (people['David']!.id, 'child', anna.id),
+            (people['David']!.id, 'child', people['Ben']!.id),
+          ]));
+    });
   });
 
   testWidgets('dismissed information stays dismissed through reload and tail',

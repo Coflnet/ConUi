@@ -20,7 +20,8 @@ typedef DetectedPersonFact = ({
   Person person,
   String value,
   String sourceText,
-  bool isCompany
+  bool isCompany,
+  bool isNickname
 });
 
 /// Recognition stays on this device. Draft people are persisted only on Save.
@@ -30,6 +31,7 @@ class TranscriptPeopleController extends ChangeNotifier {
   List<Person> _people = [];
   List<PersonMention> _mentions = [];
   final _drafts = <String, Person>{};
+  final _nicknameOwners = <String, String>{};
   final _choices = <String, String>{};
   final _dismissed = <String>{};
   final _dismissedIds = <String>{};
@@ -64,6 +66,10 @@ class TranscriptPeopleController extends ChangeNotifier {
   void _recognize() {
     if (_disposed) return;
     _information = extractTranscriptConnections(text.text, _people);
+    _nicknameOwners.clear();
+    for (final fact in _information.facts.where((f) => f.isNickname)) {
+      _nicknameOwners[normalizedPersonName(fact.value)] = fact.personName;
+    }
     final names = {
       for (final connection in _information.connections) ...[
         connection.person1Name,
@@ -74,6 +80,7 @@ class TranscriptPeopleController extends ChangeNotifier {
     final candidates = <Person>[];
     for (final name in names) {
       final key = normalizedPersonName(name);
+      if (_nicknameOwners.containsKey(key)) continue;
       if (_people.any((p) => [p.name, ...p.aliases, p.name.split(' ').first]
           .any((n) => normalizedPersonName(n) == key))) {
         continue;
@@ -84,7 +91,11 @@ class TranscriptPeopleController extends ChangeNotifier {
       if (fuller.length == 1) continue;
       candidates.add(_drafts.putIfAbsent(key, () => Person(name: name)));
     }
-    _mentions = extractPersonMentions(text.text, [..._people, ...candidates]);
+    _mentions = extractPersonMentions(text.text, [..._people, ...candidates])
+        .where((m) =>
+            m.matches.isNotEmpty ||
+            !_nicknameOwners.containsKey(normalizedPersonName(m.name)))
+        .toList();
     notifyListeners();
   }
 
@@ -153,7 +164,9 @@ class TranscriptPeopleController extends ChangeNotifier {
   }
 
   Person? _resolveName(String name) {
-    final key = normalizedPersonName(name);
+    final owner = _nicknameOwners[normalizedPersonName(name)];
+    if (owner != null && _isDismissed(name)) return null;
+    final key = normalizedPersonName(owner ?? name);
     final mention =
         _mentions.where((m) => normalizedPersonName(m.name) == key).firstOrNull;
     if (mention != null) return _person(mention);
@@ -200,7 +213,8 @@ class TranscriptPeopleController extends ChangeNotifier {
         person: person,
         value: f.value,
         sourceText: f.sourceText,
-        isCompany: f.isCompany
+        isCompany: f.isCompany,
+        isNickname: f.isNickname
       );
       if (!_dismissedFacts.contains(_factKey(resolved))) result.add(resolved);
     }
@@ -214,6 +228,7 @@ class TranscriptPeopleController extends ChangeNotifier {
 
   void dismissFact(DetectedPersonFact fact) {
     _dismissedFacts.add(_factKey(fact));
+    if (fact.isNickname) _dismissed.add(normalizedPersonName(fact.value));
     notifyListeners();
   }
 
@@ -240,7 +255,8 @@ class TranscriptPeopleController extends ChangeNotifier {
           person: saved(f.person),
           value: f.value,
           sourceText: f.sourceText,
-          isCompany: f.isCompany
+          isCompany: f.isCompany,
+          isNickname: f.isNickname
         )
     ]);
   }
@@ -363,8 +379,9 @@ class TranscriptPeoplePicker extends StatelessWidget {
                   for (final fact in facts)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading:
-                          Icon(fact.isCompany ? Icons.business : Icons.notes),
+                      leading: Icon(fact.isNickname
+                          ? Icons.badge_outlined
+                          : fact.isCompany ? Icons.business : Icons.notes),
                       title: Text('${fact.person.name}: ${fact.sourceText}'),
                       trailing: IconButton(
                           icon: const Icon(Icons.close),
