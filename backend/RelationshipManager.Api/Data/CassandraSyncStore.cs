@@ -83,6 +83,12 @@ public class CassandraSyncStore : ISyncStore
         return entries.ToList();
     }
 
+    public async Task<List<SyncEntry>> GetSyncEntriesAfterAsync(Guid userId, long version)
+    {
+        var entries = await _syncTable.Value.Where(e => e.UserId == userId && e.Version > version).ExecuteAsync();
+        return entries.ToList();
+    }
+
     public async Task<UserObject?> GetUserObjectAsync(Guid userId, string blobType, string blobId)
     {
         var objects = await _userObjectsTable.Value

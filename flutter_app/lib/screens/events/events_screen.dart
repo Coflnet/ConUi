@@ -1,3 +1,5 @@
+import '../../sharing/sharing_screen.dart';
+import '../../sharing/sharing_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -47,6 +49,7 @@ class _EventsScreenState extends State<EventsScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final sharing = context.watch<SharingService?>();
     return Consumer<DatabaseService>(
       builder: (context, db, _) {
         return Scaffold(
@@ -58,8 +61,11 @@ class _EventsScreenState extends State<EventsScreen> {
               }
               final allEvents = snapshot.data ?? [];
               allEvents.sort((a, b) => b.dateTime.compareTo(a.dateTime));
+              final sharedStories = sharing?.entries.values.where((entry) => entry.story != null &&
+                  (entry.author != sharing.auth.userId || entry.contributionShare != null)).toList() ?? [];
+              final datedStories = [...allEvents, ...sharedStories.map((entry) => entry.story!)];
               final yearCounts = <int, int>{_selectedMonth.year: 0};
-              for (final event in allEvents) {
+              for (final event in datedStories) {
                 yearCounts.update(event.dateTime.year, (count) => count + 1,
                     ifAbsent: () => 1);
               }
@@ -70,6 +76,8 @@ class _EventsScreenState extends State<EventsScreen> {
                       event.dateTime.year == _selectedMonth.year &&
                       event.dateTime.month == _selectedMonth.month)
                   .toList();
+              final shared = sharedStories.where((entry) => entry.story!.dateTime.year == _selectedMonth.year &&
+                  entry.story!.dateTime.month == _selectedMonth.month).toList()..sort((a, b) => b.story!.dateTime.compareTo(a.story!.dateTime));
               return Column(
                 children: [
                   _buildYearSelector(l10n, yearCounts[_selectedMonth.year]!),
@@ -88,7 +96,7 @@ class _EventsScreenState extends State<EventsScreen> {
                                 trailing: const Icon(Icons.chevron_right),
                                 selected: year == _selectedMonth.year,
                                 onTap: () => setState(() {
-                                  final yearEvents = allEvents.where(
+                                  final yearEvents = datedStories.where(
                                       (event) => event.dateTime.year == year);
                                   _selectedMonth = DateTime(
                                       year,
@@ -100,13 +108,13 @@ class _EventsScreenState extends State<EventsScreen> {
                               );
                             },
                           )
-                        : events.isEmpty
+                        : events.isEmpty && shared.isEmpty
                             ? _buildEmptyState(l10n)
                             : ListView.builder(
-                                itemCount: events.length + 1,
+                                itemCount: events.length + shared.length + 1,
                                 padding: const EdgeInsets.only(bottom: 80),
                                 itemBuilder: (context, index) {
-                                  if (index == events.length) {
+                                  if (index == events.length + shared.length) {
                                     return Padding(
                                       padding: const EdgeInsets.all(16.0),
                                       child: OutlinedButton.icon(
@@ -116,6 +124,7 @@ class _EventsScreenState extends State<EventsScreen> {
                                       ),
                                     );
                                   }
+                                  if (index >= events.length) return sharedStoryTile(context, shared[index - events.length]);
                                   final event = events[index];
                                   return _EventListTile(
                                     event: event,

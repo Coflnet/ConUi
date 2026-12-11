@@ -1,6 +1,6 @@
 namespace RelationshipManager.Api.Auth;
 
-public record FirebaseVerificationResult(string Uid, string? Email, string? Name);
+public record FirebaseVerificationResult(string Uid, string? Email, string? Name, bool EmailVerified = false);
 
 /// <summary>
 /// Verifies a Firebase ID token. Kept separate from <see cref="AuthService"/>/AuthController so

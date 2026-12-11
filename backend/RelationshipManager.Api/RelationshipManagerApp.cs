@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using RelationshipManager.Api.Services;
 using RelationshipManager.Api.Auth;
 using RelationshipManager.Api.Data;
@@ -116,6 +117,7 @@ public static class RelationshipManagerApp
         builder.Services.TryAddSingleton<ICassandraConnection, CassandraConnection>();
         builder.Services.TryAddSingleton<IUserStore, CassandraUserStore>();
         builder.Services.TryAddSingleton<ISyncStore, CassandraSyncStore>();
+        builder.Services.TryAddSingleton<ISharingStore, CassandraSharingStore>();
         builder.Services.TryAddSingleton<ITrainingSampleStore, CassandraTrainingSampleStore>();
 
         // S3 Service - lazy, optional. See Services/S3Service.cs.
@@ -195,6 +197,15 @@ public static class RelationshipManagerApp
         builder.Services.AddSingleton<AuthService>();
         builder.Services.AddSingleton<SyncService>();
         builder.Services.AddSingleton<PackedSyncService>();
+        builder.Services.AddSingleton<SharingService>();
+        builder.Services.AddSingleton<SharingFiles>();
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy("share-invitations", context => RateLimitPartition.GetFixedWindowLimiter(
+                context.User.FindFirst("sub")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+        });
 
         // CORS: origins come from Cors:AllowedOrigins. Empty means no cross-origin access. In
         // Development, localhost on any port is also allowed so `flutter run -d chrome` works.
@@ -295,6 +306,7 @@ public static class RelationshipManagerApp
 
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseRateLimiter();
         app.MapControllers();
 
         // Unmatched /api, /health and /swagger paths stay a JSON 404 (not index.html); every
@@ -321,6 +333,8 @@ public static class RelationshipManagerApp
             {
                 context.Response.ContentType = "text/html";
                 context.Response.Headers.CacheControl = "no-cache";
+                if (path.StartsWith("/invite/", StringComparison.Ordinal))
+                    context.Response.Headers["Referrer-Policy"] = "no-referrer";
                 await context.Response.SendFileAsync(indexHtmlPath);
             }
             else

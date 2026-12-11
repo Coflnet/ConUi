@@ -1,3 +1,5 @@
+import '../../sharing/sharing_screen.dart';
+import '../../sharing/sharing_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../l10n/gen/app_localizations.dart';
@@ -53,6 +55,9 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
               appBar: AppBar(
                 title: Text(person.name),
                 actions: [
+                  if (context.read<SharingService?>() != null)
+                    IconButton(icon: const Icon(Icons.share_outlined), tooltip: l10n.sharingPerson,
+                      onPressed: () => showPersonShare(context, person)),
                   IconButton(
                     icon: const Icon(Icons.account_tree_outlined),
                     tooltip: l10n.personDetailShowFamilyGraph,

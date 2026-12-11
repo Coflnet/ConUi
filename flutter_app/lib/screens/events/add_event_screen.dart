@@ -1,3 +1,5 @@
+import '../../sharing/sharing_screen.dart';
+import '../../sharing/sharing_service.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -56,6 +58,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
   late final TranscriptPeopleController _peoplePicker;
   String? _placeId;
   bool _isSaving = false;
+  Set<String>? _storyAudience;
   bool _isPickingPhotos = false;
   late Event _draftEvent;
   final _draftGuard = GlobalKey<UnsavedDraftGuardState>();
@@ -125,7 +128,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
         .map((file) => file.toJson()).toList(),
   });
 
-  bool get _hasUnsavedContent => _draftRestored ||
+  bool get _hasUnsavedContent => _draftRestored || _storyAudience != null ||
       _recorder.state == RecorderState.recording ||
       jsonEncode(_currentEvent().toJson()) != _initialContent || _peoplePicker.hasDraftDecisions;
 
@@ -133,6 +136,8 @@ class _AddEventScreenState extends State<AddEventScreen> {
     try {
       final draft = await LocalDraftStore.read(_draftKey);
       if (!mounted || draft == null) return;
+      final audience = draft['shareAudience'];
+      if (audience is List) _storyAudience = Set<String>.from(audience);
       final event = Event.fromJson(Map<String, dynamic>.from(draft['event']));
       _draftEvent = widget.existingEvent ?? event.copyWith(files: []);
       _titleEdited = draft['titleEdited'] == true;
@@ -177,6 +182,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
       'recording': _pendingRecording?.toJson(),
       'failedTranscription': _hasFailedTranscription, 'liveText': _liveTextAlreadyShown,
       'people': _peoplePicker.exportDraft(),
+      if (_storyAudience != null) 'shareAudience': _storyAudience!.toList(),
     });
     return true;
   }
@@ -278,7 +284,7 @@ class _AddEventScreenState extends State<AddEventScreen> {
                 _participantIds.isEmpty && _placeId == null) {
               return true;
             }
-            return _save(close: false);
+            return await _save(close: false);
           } catch (_) {
             return false;
           } finally {
@@ -407,6 +413,15 @@ class _AddEventScreenState extends State<AddEventScreen> {
         ..updatedAt = DateTime.now();
 
       await db.saveEvent(event);
+      if (mounted && _storyAudience != null) {
+        try {
+          await context.read<SharingService?>()?.shareStory(event, _storyAudience!);
+          _storyAudience = null;
+        } catch (error) {
+          if (mounted) showSharingError(context, error);
+          return false;
+        }
+      }
       await _peoplePicker.saveInformation(event);
 
       final pending = _pendingRecording;
@@ -477,6 +492,8 @@ class _AddEventScreenState extends State<AddEventScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            StoryAudienceTile(story: widget.existingEvent, selected: _storyAudience, beforeSignIn: _saveDraft,
+              onChanged: (value) => setState(() => _storyAudience = value)),
             if (_draftRestored) Text(l10n.storyDraftRestored),
             Text(l10n.storyAudioFirstTitle,
                 style: Theme.of(context).textTheme.titleMedium),

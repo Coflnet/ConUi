@@ -12,6 +12,8 @@ public interface ISyncStore
 {
     Task InsertSyncEntryAsync(SyncEntry entry);
     Task<List<SyncEntry>> GetSyncEntriesAsync(Guid userId);
+    async Task<List<SyncEntry>> GetSyncEntriesAfterAsync(Guid userId, long version) =>
+        (await GetSyncEntriesAsync(userId)).Where(entry => entry.Version > version).ToList();
 
     Task<UserObject?> GetUserObjectAsync(Guid userId, string blobType, string blobId);
     Task<List<UserObject>> GetUserObjectsAsync(Guid userId);

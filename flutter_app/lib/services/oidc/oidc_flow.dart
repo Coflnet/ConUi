@@ -78,7 +78,7 @@ class OidcWebFlow {
       'client_id': config.clientId,
       'redirect_uri': redirect,
       'response_type': 'code',
-      'scope': 'openid profile',
+      'scope': 'openid profile email',
       'ui_locales': locale,
       if (config.identityProvider != null)
         'kc_idp_hint': config.identityProvider!,

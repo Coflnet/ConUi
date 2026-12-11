@@ -15,6 +15,9 @@ import 'places/places_screen.dart';
 import 'places/place_sheet.dart';
 import 'objects/objects_screen.dart' show showObjectDetails;
 import 'settings_screen.dart';
+import '../sharing/sharing_search.dart';
+import '../sharing/sharing_screen.dart';
+import '../sharing/sharing_service.dart';
 import 'login_screen.dart';
 import 'persons/person_detail_screen.dart';
 import 'events/event_detail_screen.dart';
@@ -72,6 +75,10 @@ class _HomeScreenState extends State<HomeScreen>
     // Delay sync to after the first frame to avoid calling notifyListeners during build
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncOnStart();
+      final invite = context.read<SharingService?>()?.initialInvite;
+      if (invite != null) {
+        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SharingScreen(invite: invite)));
+      }
     });
   }
 
@@ -350,14 +357,21 @@ class _HomeScreenState extends State<HomeScreen>
 
   Widget _buildSearchResults(AppLocalizations l10n) {
     final db = context.read<DatabaseService>();
+    final destinations = SharingDestination.find(_searchQuery, l10n).toList();
+    final sharing = context.watch<SharingService?>();
+    final query = _searchQuery.toLowerCase();
+    final sharedResults = sharing?.entries.values.where((entry) =>
+        entry.author != sharing.auth.userId &&
+        (entry.person?.name.toLowerCase().contains(query) == true || entry.story?.title.toLowerCase().contains(query) == true ||
+         entry.story?.description?.toLowerCase().contains(query) == true)).toList() ?? [];
     return FutureBuilder<List<SearchResult>>(
       future: _performSearch(db, _searchQuery, l10n),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (snapshot.connectionState == ConnectionState.waiting && destinations.isEmpty) {
           return const Center(child: CircularProgressIndicator());
         }
         final results = snapshot.data ?? [];
-        if (results.isEmpty) {
+        if (results.isEmpty && destinations.isEmpty && sharedResults.isEmpty) {
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -370,13 +384,18 @@ class _HomeScreenState extends State<HomeScreen>
             ),
           );
         }
-        return ListView.builder(
-          itemCount: results.length,
-          itemBuilder: (context, index) {
-            final result = results[index];
-            return _buildSearchResultTile(l10n, result);
-          },
-        );
+        return ListView(children: [
+          for (final destination in destinations)
+            ListTile(leading: Icon(destination.icon), title: Text(destination.label(l10n)),
+              onTap: () => destination.open(context)),
+          if (sharing != null && sharing.outgoing.any((grant) => grant.isActive) &&
+              results.any((result) => result.type == SearchResultType.event))
+            ListTile(leading: const Icon(Icons.share_outlined), title: Text(l10n.sharingSearchResults),
+              onTap: () => showShareSearch(context, sharing, _searchQuery)),
+          for (final result in results) _buildSearchResultTile(l10n, result),
+          for (final entry in sharedResults)
+            if (entry.story != null) sharedStoryTile(context, entry) else sharedPersonTile(context, entry),
+        ]);
       },
     );
   }

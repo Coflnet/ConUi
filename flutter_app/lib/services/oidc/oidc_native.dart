@@ -12,7 +12,7 @@ Future<String?> beginOidcLogin(
     redirect,
     discoveryUrl: '${config.issuer}/.well-known/openid-configuration',
     allowInsecureConnections: config.allowInsecureConnections,
-    scopes: ['openid', 'profile'],
+    scopes: ['openid', 'profile', 'email'],
     additionalParameters: {
       'ui_locales': locale,
       if (config.identityProvider != null)
@@ -37,7 +37,7 @@ Future<String?> beginOidcLogin(
         authorizationCode: authorization.authorizationCode,
         codeVerifier: authorization.codeVerifier,
         nonce: authorization.nonce,
-        scopes: ['openid', 'profile'],
+        scopes: ['openid', 'profile', 'email'],
       ))
       .timeout(remaining, onTimeout: () => throw OidcUnavailable());
   return result.accessToken;

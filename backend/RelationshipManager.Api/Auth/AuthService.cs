@@ -9,6 +9,7 @@ namespace RelationshipManager.Api.Auth;
 
 public class AuthService
 {
+    public const string VerifiedEmailClaim = "con_verified_email";
     private readonly IUserStore _userStore;
     private readonly IConfiguration _config;
     private readonly ILogger<AuthService> _logger;
@@ -77,4 +78,9 @@ public class AuthService
 
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
+
+    public string CreateTokenForVerifiedIdentity(Guid userId, string? verifiedEmail) =>
+        string.IsNullOrWhiteSpace(verifiedEmail)
+            ? CreateTokenFor(userId)
+            : CreateTokenFor(userId, 30, new Claim(VerifiedEmailClaim, verifiedEmail));
 }

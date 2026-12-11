@@ -1,3 +1,5 @@
+import '../../sharing/sharing_screen.dart';
+import '../../sharing/sharing_service.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
@@ -160,6 +162,7 @@ class QuickAddSheetState extends State<QuickAddSheet> {
   AttachedFile? _pendingRecording;
   String _liveTextAlreadyShown = '';
   bool _isSaving = false;
+  Set<String>? _storyAudience;
   bool _isPickingPhotos = false;
   Event _draftEvent = Event(title: '', dateTime: DateTime.now());
   final List<AttachedFile> _photos = [];
@@ -201,6 +204,8 @@ class QuickAddSheetState extends State<QuickAddSheet> {
     try {
       final draft = await LocalDraftStore.read(_draftKey);
       if (!mounted || draft == null) return;
+      final audience = draft['shareAudience'];
+      if (audience is List) _storyAudience = Set<String>.from(audience);
       _draftEvent = Event.fromJson(Map<String, dynamic>.from(draft['event']));
       _textController.text = _draftEvent.description ?? '';
       _titleController.text = _draftEvent.title;
@@ -248,6 +253,7 @@ class QuickAddSheetState extends State<QuickAddSheet> {
       'latitude': widget.position.value.latitude, 'longitude': widget.position.value.longitude,
       'persons': _selectedPersons.map((pick) => {'person': pick.existing?.toJson(), 'name': pick.newName}).toList(),
       'people': _peoplePicker.exportDraft(),
+      if (_storyAudience != null) 'shareAudience': _storyAudience!.toList(),
     });
     return true;
   }
@@ -532,7 +538,7 @@ class QuickAddSheetState extends State<QuickAddSheet> {
   }
 
   bool get _hasUnsavedContent =>
-      _draftRestored || _positionChanged || _peoplePicker.hasDraftDecisions ||
+      _draftRestored || _storyAudience != null || _positionChanged || _peoplePicker.hasDraftDecisions ||
       _textController.text.trim().isNotEmpty ||
       _pendingRecording != null ||
       _photos.isNotEmpty ||
@@ -644,6 +650,15 @@ class QuickAddSheetState extends State<QuickAddSheet> {
         files: files,
       );
       await db.saveEvent(event);
+      if (mounted && _storyAudience != null) {
+        try {
+          await context.read<SharingService?>()?.shareStory(event, _storyAudience!);
+          _storyAudience = null;
+        } catch (error) {
+          if (mounted) showSharingError(context, error);
+          return false;
+        }
+      }
       await _peoplePicker.saveInformation(event);
 
       final pendingId = _pendingRecording?.id;
@@ -761,6 +776,11 @@ class QuickAddSheetState extends State<QuickAddSheet> {
                     labelText: l10n.quickAddTitleLabel,
                     hintText: l10n.quickAddTitleHint,
                   ),
+                ),
+                StoryAudienceTile(
+                  selected: _storyAudience,
+                  beforeSignIn: _saveDraft,
+                  onChanged: (value) => setState(() => _storyAudience = value),
                 ),
                 const SizedBox(height: 24),
                 FilledButton(

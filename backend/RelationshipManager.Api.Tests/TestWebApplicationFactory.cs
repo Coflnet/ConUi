@@ -33,6 +33,7 @@ public class TestWebApplicationFactory : IAsyncDisposable
 {
     public InMemoryUserStore UserStore { get; } = new();
     public InMemorySyncStore SyncStore { get; } = new();
+    public InMemorySharingStore SharingStore { get; } = new();
     public InMemoryTrainingSampleStore TrainingSampleStore { get; set; } = new();
     public FakeCassandraConnection CassandraConnection { get; } = new();
     public FakeFirebaseTokenVerifier FirebaseVerifier { get; } = new();
@@ -77,6 +78,7 @@ public class TestWebApplicationFactory : IAsyncDisposable
             // so registering the fakes here first (before the real ones are added) makes them win.
             builder.Services.AddSingleton<IUserStore>(UserStore);
             builder.Services.AddSingleton<ISyncStore>(SyncStore);
+            builder.Services.AddSingleton<ISharingStore>(SharingStore);
             builder.Services.AddSingleton<ITrainingSampleStore>(TrainingSampleStore);
             builder.Services.AddSingleton<ICassandraConnection>(CassandraConnection);
             builder.Services.AddSingleton<IFirebaseTokenVerifier>(FirebaseVerifier);

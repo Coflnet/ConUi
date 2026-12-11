@@ -1,3 +1,4 @@
+import '../sharing/sharing_search.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -34,6 +35,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _isSyncing = false;
+  String _settingsQuery = '';
   int _pendingChanges = 0;
 
   late final BackupService _backupService;
@@ -236,8 +238,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: AppBar(title: Text(l10n.settingsTitle)),
       body: ListView(
         children: [
+          Padding(padding: const EdgeInsets.all(12), child: TextField(
+            decoration: InputDecoration(labelText: l10n.sharingSettingsSearch, prefixIcon: const Icon(Icons.search)),
+            onChanged: (value) => setState(() => _settingsQuery = value.trim()),
+          )),
+          if (_settingsQuery.isNotEmpty)
+            for (final destination in SharingDestination.find(_settingsQuery, l10n))
+              ListTile(leading: Icon(destination.icon), title: Text(destination.label(l10n)),
+                onTap: () => destination.open(context)),
+          if (_settingsQuery.isEmpty) ...[
           // Sync Section
           _buildSectionHeader(l10n.settingsSyncSection),
+          ListTile(leading: Icon(SharingDestination.manage.icon), title: Text(l10n.sharingTitle),
+            trailing: const Icon(Icons.chevron_right), onTap: () => SharingDestination.manage.open(context)),
           ListTile(
             leading: const Icon(Icons.sync),
             title: Text(l10n.settingsForceSync),
@@ -440,6 +453,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 16),
+          ],
         ],
       ),
     );

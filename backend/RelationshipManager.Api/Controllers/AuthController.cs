@@ -83,7 +83,7 @@ public class AuthController : ControllerBase
             userId = user.Id;
             await _authService.UpdateUserLastSeen(user);
         }
-        return Ok(new TokenContainer { AuthToken = _authService.CreateTokenFor(userId) });
+        return Ok(new TokenContainer { AuthToken = _authService.CreateTokenForVerifiedIdentity(userId, identity.Email) });
     }
 
     /// <summary>
@@ -123,7 +123,7 @@ public class AuthController : ControllerBase
             await _authService.UpdateUserLastSeen(user);
         }
 
-        var token = _authService.CreateTokenFor(userId);
+        var token = _authService.CreateTokenForVerifiedIdentity(userId, verified.EmailVerified ? verified.Email : null);
 
         return Ok(new TokenContainer { AuthToken = token });
     }
@@ -158,7 +158,7 @@ public class AuthController : ControllerBase
             await _authService.UpdateUserLastSeen(user);
         }
 
-        var token = _authService.CreateTokenFor(userId);
+        var token = _authService.CreateTokenForVerifiedIdentity(userId, request.Email);
 
         return Ok(new TokenContainer { AuthToken = token });
     }

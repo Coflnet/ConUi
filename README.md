@@ -333,3 +333,27 @@ Users explicitly agree to Dia's current training terms before contributing
 anonymously. Clips are capped at 20 seconds so base64 JSON fits Dia's 1MiB public
 gateway. Dia's recording reference is shown for deletion requests; the local
 device proof and consent receipt persist.
+
+### Story sharing preview
+
+Use **Settings → Sharing & sync** to invite up to 49 people, approve requests,
+manage recipients and story selections, or find stories shared with you.
+Invitees sign in with a verified email and unlock personal sync. Link and QR
+invites keep the secret in the URL fragment. Account-encrypted sharing keys and
+search rules sync across devices. The API checks grants and revisions before
+accepting shared edits and looks up current grants on shared downloads.
+
+Copy-link and QR invitations work without an SMTP relay. Configure
+`Sharing__Smtp__Host` and `Sharing__Smtp__From` to enable email invitations.
+Optional settings include `Sharing__Smtp__Port` (587),
+`Sharing__Smtp__UseTls` (true), `Sharing__Smtp__Username`,
+`Sharing__Smtp__Password`, and `Sharing__PublicOrigin`
+(`https://con.coflnet.com`). The relay receives the full invitation URL.
+Enable the existing S3 configuration for encrypted photos and recordings.
+The preview records Premium interest without billing. See the
+[sharing and sync plan](docs/sharing-and-sync-plan.md) for later phases.
+
+Shared updates use owner generations to refresh changed entries without relying
+on timestamps. Private monthly packs still carry their owner’s complete stories
+for compatibility with older clients. Shared stories use separate encrypted
+records and never expose the monthly pack to recipients.

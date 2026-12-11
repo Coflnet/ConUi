@@ -23,12 +23,9 @@ public class SyncService
 
     public async Task<SyncResponse> GetUpdatesAsync(Guid userId, SyncRequest request)
     {
-        // Fetch all entries for user, then filter by version in memory
-        // Cassandra LINQ can't do range queries on clustering keys without ALLOW FILTERING
-        var allEntriesResult = await _store.GetSyncEntriesAsync(userId);
+        var updatedEntries = await _store.GetSyncEntriesAfterAsync(userId, request.LastSyncVersion);
 
-        var newEntries = allEntriesResult
-            .Where(e => e.Version > request.LastSyncVersion)
+        var newEntries = updatedEntries
             .GroupBy(e => (e.BlobType, e.BlobId))
             .Select(group => group.MaxBy(e => e.Version)!)
             .ToList();

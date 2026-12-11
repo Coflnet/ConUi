@@ -110,19 +110,17 @@ class PlaybackSource {
   final String? objectUrl;
   final void Function()? _onRelease;
 
-  const PlaybackSource.file(String path)
+  const PlaybackSource.file(String path, {void Function()? onRelease})
       : filePath = path,
         objectUrl = null,
-        _onRelease = null;
+        _onRelease = onRelease;
 
   PlaybackSource.objectUrl(String url, void Function() onRelease)
       : filePath = null,
         objectUrl = url,
         _onRelease = onRelease;
 
-  /// Releases any resources this source holds - on web, revokes the
-  /// `blob:` object URL. Safe to call more than once; safe to call on a
-  /// native (file-backed) source, where it's a no-op.
+  /// Releases resources owned by this playback session.
   void release() => _onRelease?.call();
 }
 

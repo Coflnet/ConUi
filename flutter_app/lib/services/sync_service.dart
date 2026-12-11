@@ -129,6 +129,8 @@ class SyncService extends ChangeNotifier {
   bool _needsEncryptionPassword = false;
   bool get needsEncryptionPassword => _needsEncryptionPassword;
   bool get isUnlocked => _keyMatchesAccount;
+  EncryptionService? get accountEncryption => _keyMatchesAccount ? _encryption : null;
+  Future<void> Function()? syncSharedRecords;
 
   SyncService(this._db, this._auth,
       {http.Client? httpClient, RecordingFileStore? recordingFileStore})
@@ -309,6 +311,7 @@ class SyncService extends ChangeNotifier {
       await _db.saveSyncIndex(localIndex);
       _checkSyncSession();
 
+      await syncSharedRecords?.call();
       _lastSyncTime = DateTime.now();
     } catch (e) {
       _lastError = e.toString();

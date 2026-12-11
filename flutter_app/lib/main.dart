@@ -10,6 +10,8 @@ import 'services/database_service.dart';
 import 'services/sync_service.dart';
 import 'services/interaction_feedback.dart';
 import 'screens/home_screen.dart';
+import 'sharing/invite_link.dart';
+import 'sharing/sharing_service.dart';
 import 'widgets/app_page_transitions.dart';
 
 void main() async {
@@ -17,6 +19,7 @@ void main() async {
   // Use Flutter's selection toolbar so the Dia correction action works on web.
   if (kIsWeb) await BrowserContextMenu.disableContextMenu();
 
+  final invite = InviteLink.restore();
   final dbService = DatabaseService();
   final authService = AuthService();
   final appSettings = AppSettingsService();
@@ -31,6 +34,8 @@ void main() async {
   }
 
   final syncService = SyncService(dbService, authService);
+  final sharing = SharingService(authService, dbService, syncService, initialInvite: invite);
+  syncService.syncSharedRecords = sharing.syncWhenReady;
 
   runApp(
     MultiProvider(
@@ -38,6 +43,7 @@ void main() async {
         ChangeNotifierProvider.value(value: dbService),
         ChangeNotifierProvider.value(value: authService),
         ChangeNotifierProvider.value(value: syncService),
+        ChangeNotifierProvider.value(value: sharing),
         ChangeNotifierProvider.value(value: appSettings),
         Provider<InteractionFeedback>(
           create: (_) => InteractionFeedback(appSettings),

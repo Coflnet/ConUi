@@ -1,3 +1,5 @@
+import '../../sharing/sharing_screen.dart';
+import '../../sharing/sharing_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -48,6 +50,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final sharing = context.watch<SharingService?>();
     return Consumer<DatabaseService>(
       builder: (context, db, _) {
         return FutureBuilder<Event?>(
@@ -89,6 +92,14 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildInfoCard(l10n, event),
+                    StoryAudienceTile(story: event),
+                    if (sharing != null && sharing.sync.isUnlocked && sharing.storyRecipients(event).isNotEmpty &&
+                        sharing.shareableFiles(event).isNotEmpty)
+                      ListTile(leading: const Icon(Icons.attach_file), title: Text(l10n.sharingAttachments),
+                        onTap: () => showStoryAttachments(context, event)),
+                    if (sharing != null && sharing.auth.userId != null && sharing.entry(sharing.userId, event.id) != null)
+                      ListTile(leading: const Icon(Icons.forum_outlined), title: Text(l10n.sharingShared),
+                        onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SharedStoryScreen(owner: sharing.userId, id: event.id)))),
                     const SizedBox(height: 16),
                     if (event.description != null) ...[
                       _buildSection(l10n.eventDetailDescriptionHeading, event.description!,

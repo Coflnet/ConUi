@@ -17,6 +17,7 @@ public class FirebaseTokenVerifier : IFirebaseTokenVerifier
         var decoded = await FirebaseAuth.DefaultInstance.VerifyIdTokenAsync(idToken, cancellationToken);
         var email = decoded.Claims.TryGetValue("email", out var e) ? e?.ToString() : null;
         var name = decoded.Claims.TryGetValue("name", out var n) ? n?.ToString() : null;
-        return new FirebaseVerificationResult(decoded.Uid, email, name);
+        var emailVerified = decoded.Claims.TryGetValue("email_verified", out var verified) && verified is true;
+        return new FirebaseVerificationResult(decoded.Uid, email, name, emailVerified);
     }
 }
