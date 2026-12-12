@@ -4,12 +4,21 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.IdentityModel.Tokens;
+using RelationshipManager.Api.Services;
 
 namespace RelationshipManager.Api.Tests;
 
 /// <summary>Gets a bearer token through the real dev-login endpoint (requires ENABLE_DEV_AUTH=true).</summary>
 public static class TestAuthHelper
 {
+    public static async Task RegisterRandomSyncKeyAsync(HttpClient client)
+    {
+        var keyId = new string('a', 64);
+        using var response = await client.PostAsJsonAsync("/api/sync/key", new { keyId, legacy = false });
+        response.EnsureSuccessStatusCode();
+        client.DefaultRequestHeaders.Add(SyncKeyService.HeaderName, keyId);
+    }
+
     public static async Task<string> GetDevTokenAsync(HttpClient client, string userId = "test-user")
     {
         var response = await client.PostAsJsonAsync("/api/auth/dev", new { userId });

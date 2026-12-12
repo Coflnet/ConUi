@@ -13,6 +13,9 @@ BackupExportOffer createBackupExportOffer() => _NativeBackupExportOffer();
 /// IS implemented there.
 bool get _needsExport => Platform.isAndroid || Platform.isIOS;
 
+String _backupMimeType(String name) =>
+    name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream';
+
 /// [saveAs] uses `flutter_file_dialog` rather than file_picker's own
 /// `saveFile`: file_picker's Android/iOS implementation requires the whole
 /// file as in-memory `bytes` (see backup_destination_native.dart's doc
@@ -37,7 +40,7 @@ class _NativeBackupExportOffer implements BackupExportOffer {
       params: SaveFileDialogParams(
         sourceFilePath: sourceFilePath,
         fileName: suggestedFileName,
-        mimeTypesFilter: const ['application/zip'],
+        mimeTypesFilter: [_backupMimeType(suggestedFileName)],
       ),
     );
   }
@@ -47,7 +50,7 @@ class _NativeBackupExportOffer implements BackupExportOffer {
       {required String sourceFilePath, required String suggestedFileName}) async {
     final result = await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(sourceFilePath, mimeType: 'application/zip')],
+        files: [XFile(sourceFilePath, mimeType: _backupMimeType(suggestedFileName))],
         fileNameOverrides: [suggestedFileName],
       ),
     );

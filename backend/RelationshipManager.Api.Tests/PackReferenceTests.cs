@@ -94,6 +94,7 @@ public class PackReferenceTests
         using var client = await factory.StartAsync();
         var owner = Guid.NewGuid();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestAuthHelper.MintTokenWithSub(factory, owner.ToString()));
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
         var reference = new PackReference(Id, 5, 42);
         var commit = new CommitEntry { BlobType = "person", BlobId = "p1", S3Key = reference.ToString(), Size = 42 };
         Assert.That((await client.PostAsJsonAsync("/api/sync/commit", commit)).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));

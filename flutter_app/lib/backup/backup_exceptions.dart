@@ -34,6 +34,11 @@ class BackupFormatException extends BackupRestoreException {
   BackupFormatException(super.message);
 }
 
+class BackupPasswordException extends BackupRestoreException {
+  const BackupPasswordException()
+      : super('Wrong backup password or damaged encrypted backup.');
+}
+
 /// An entry (or the archive as a whole) exceeds the sane size/count limits
 /// in [BackupSafetyLimits].
 class BackupTooLargeException extends BackupRestoreException {

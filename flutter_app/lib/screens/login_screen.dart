@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../services/auth_service.dart';
-import '../services/sync_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -16,7 +15,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _userIdController = TextEditingController(text: 'testuser');
   final _nameController = TextEditingController(text: 'Test User');
   final _emailController = TextEditingController(text: 'test@example.com');
-  final _passwordController = TextEditingController(text: 'password123');
   bool _isLoading = false;
   String? _error;
 
@@ -44,7 +42,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _userIdController.dispose();
     _nameController.dispose();
     _emailController.dispose();
-    _passwordController.dispose();
     super.dispose();
   }
 
@@ -55,7 +52,6 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     final authService = context.read<AuthService>();
-    final syncService = context.read<SyncService>();
 
     final success = await authService.devLogin(
       _userIdController.text,
@@ -64,12 +60,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
 
     if (success) {
-      // Initialize encryption with password
-      await syncService.initializeEncryption(_passwordController.text);
       if (mounted && Navigator.canPop(context)) Navigator.pop(context);
-
-      // Don't sync on login screen - let home screen handle it
-      // await syncService.syncOnOpen();
     } else {
       if (mounted) {
         setState(() {
@@ -219,16 +210,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 prefixIcon: const Icon(Icons.email),
                               ),
                               keyboardType: TextInputType.emailAddress,
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _passwordController,
-                              decoration: InputDecoration(
-                                labelText: l10n.loginPasswordLabel,
-                                prefixIcon: const Icon(Icons.lock),
-                                helperText: l10n.loginPasswordHelper,
-                              ),
-                              obscureText: true,
                             ),
                           ],
                         ),

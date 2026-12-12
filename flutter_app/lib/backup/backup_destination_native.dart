@@ -27,13 +27,16 @@ class _NativeBackupDestinationProvider implements BackupDestinationProvider {
     final String finalPath;
     final bool isPrivateAppStorage;
     if (_isDesktop) {
+      final suffix = p.extension(suggestedFileName);
       final chosen = await getSaveLocation(
         suggestedName: suggestedFileName,
-        acceptedTypeGroups: const [XTypeGroup(label: 'ZIP', extensions: ['zip'])],
+        acceptedTypeGroups: [
+          XTypeGroup(label: 'Con backup', extensions: [suffix.substring(1)]),
+        ],
       );
       if (chosen == null) return null;
       final path = chosen.path;
-      finalPath = path.toLowerCase().endsWith('.zip') ? path : '$path.zip';
+      finalPath = path.toLowerCase().endsWith(suffix) ? path : '$path$suffix';
       isPrivateAppStorage = false;
     } else {
       final docs = await getApplicationDocumentsDirectory();

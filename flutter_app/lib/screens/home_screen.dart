@@ -100,13 +100,13 @@ class _HomeScreenState extends State<HomeScreen>
       syncService.syncOnClose();
     } else if (state == AppLifecycleState.resumed) {
       // Sync when app comes back to foreground
-      syncService.syncOnOpen();
+      _syncOnStart();
     }
   }
 
   Future<void> _syncOnStart() async {
     final syncService = context.read<SyncService>();
-    await syncService.syncOnOpen();
+    if (await syncService.prepareEncryption()) await syncService.syncOnOpen();
   }
 
   // Shared between the bottom NavigationBar (narrow) and the side
@@ -307,7 +307,8 @@ class _HomeScreenState extends State<HomeScreen>
           }
           if (!sync.needsEncryptionPassword && sync.lastError == null) return const SizedBox.shrink();
           return MaterialBanner(
-            content: Text(sync.needsEncryptionPassword ? l10n.homeSyncPasswordRequired : l10n.settingsSyncRecovery),
+            content: Text(sync.needsAccountConfirmation ? l10n.syncAccountChanged :
+                sync.needsEncryptionPassword ? l10n.homeSyncPasswordRequired : l10n.settingsSyncRecovery),
             actions: [TextButton(
               onPressed: sync.isSyncing ? null : () => syncWithPrompts(context),
               child: Text(sync.needsEncryptionPassword ? l10n.syncUnlockAction : l10n.commonRetry),

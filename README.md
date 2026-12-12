@@ -278,6 +278,31 @@ PLAYWRIGHT_MODULE=/path/to/playwright/module node flutter_app/test/browser/auth_
 report directory. DE/EN desktop/mobile at 200% zoom use mocked auth responses;
 requests outside the local build are blocked.
 
+### Sync keys and backups
+
+The first device to sync an empty account generates a random key and stores it
+locally. Signing out keeps the key on that device. Clearing app or browser data
+can remove it. In Settings, you can optionally save a password-encrypted copy
+of the key in your account for use on another device. Con never sends the
+password to the server.
+
+Create a backup while signed in with the key available. A plain ZIP contains
+readable stories and the sync key in `sync-key.json`. Keep it private or choose
+file encryption to create a password-protected `.conbackup` file. File
+encryption and account key recovery are independent. Restore the file on the
+new device and sync using the same account.
+
+Earlier versions derived the key from a separate encryption password each
+session. Enter it once to verify existing data and save the key locally. Old
+ZIP files can recover their contents but contain no sync key. Without the
+original password or a saved key, the server cannot recover encrypted stories.
+
+Update all devices before starting sync on an empty account. The server stores
+the account's key fingerprint and checks the `X-Con-Sync-Key` header on
+encrypted writes. A client without the header can continue writing only to an
+existing password-based account. On a shared device, switching accounts pauses
+sync until you confirm that the local data may be synced to the new account.
+
 ### Packed encrypted synchronization
 
 Sync collapses queued edits to each person, place, object or connection into one

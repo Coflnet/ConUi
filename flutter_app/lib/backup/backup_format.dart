@@ -33,6 +33,7 @@ class BackupEntryNames {
   static const String manifest = 'manifest.json';
   static const String data = 'data.json';
   static const String readme = 'README.txt';
+  static const String syncKey = 'sync-key.json';
   static const String recordingsDir = 'recordings';
 
   /// The archive path for one recording's bytes. [recordingId] must already
@@ -78,6 +79,8 @@ class BackupSafetyLimits {
 
   /// Maximum allowed uncompressed size of README.txt.
   static const int maxReadmeBytes = 64 * 1024; // 64 KB
+
+  static const int maxSyncKeyBytes = 16 * 1024;
 
   /// Maximum size of a single recording. At ~1.9 MB/minute (mono 16-bit PCM
   /// @16kHz) this covers roughly 43 hours of continuous audio in one file,

@@ -1,13 +1,16 @@
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+
 import 'package:crypto/crypto.dart';
 import 'package:pointycastle/export.dart' as pc;
 
 import 'encryption_kdf_native.dart'
-    if (dart.library.js_interop) 'encryption_kdf_web.dart' as kdf;
+    if (dart.library.js_interop) 'encryption_kdf_web.dart'
+    as kdf;
 import 'encryption_cipher_native.dart'
-    if (dart.library.js_interop) 'encryption_cipher_web.dart' as cipher;
+    if (dart.library.js_interop) 'encryption_cipher_web.dart'
+    as cipher;
 
 class EncryptionService {
   static EncryptionService? instance;
@@ -18,20 +21,50 @@ class EncryptionService {
   static const _nonceLength = 12;
   static const _tagLength = 16;
   late Uint8List _key;
-  late pc.ParametersWithIV<pc.KeyParameter> _legacyParams;
+  pc.ParametersWithIV<pc.KeyParameter>? _legacyParams;
   bool _initialized = false;
+
+  void generateKey() {
+    final random = Random.secure();
+    _key = Uint8List.fromList(List.generate(32, (_) => random.nextInt(256)));
+    _legacyParams = null;
+    _initialized = true;
+  }
 
   Future<void> initializeWithPassword(String password, String salt) async {
     final key = await kdf.deriveKey(password, salt);
+    // Keep the old read-only key for pre-v1 data, never the password.
+    _setKeys(key, sha256.convert(utf8.encode('$password:$salt')).bytes, salt);
+  }
 
-    // Read compatibility only: old ciphertext has no authentication. Existing
-    // data is upgraded when it is next encrypted; never write this format.
-    _legacyParams = pc.ParametersWithIV(
-        pc.KeyParameter(Uint8List.fromList(
-            sha256.convert(utf8.encode('$password:$salt')).bytes)),
-        Uint8List.fromList(md5.convert(utf8.encode('iv:$salt')).bytes));
+  void _setKeys(Uint8List key, List<int>? legacy, String salt) {
     _key = key;
+    _legacyParams = legacy == null
+        ? null
+        : pc.ParametersWithIV(
+            pc.KeyParameter(Uint8List.fromList(legacy)),
+            Uint8List.fromList(md5.convert(utf8.encode('iv:$salt')).bytes),
+          );
     _initialized = true;
+  }
+
+  String exportKey() {
+    _requireInitialized();
+    return base64.encode([..._key, ...?_legacyParams?.parameters?.key]);
+  }
+
+  String get keyId => calculateChecksum('con:sync-key:v1:${exportKey()}');
+
+  void importKey(String encoded, String salt) {
+    final bytes = base64.decode(encoded);
+    if (bytes.length != 32 && bytes.length != 64) {
+      throw const FormatException('Invalid sync key');
+    }
+    _setKeys(
+      bytes.sublist(0, 32),
+      bytes.length == 64 ? bytes.sublist(32) : null,
+      salt,
+    );
   }
 
   bool get isInitialized => _initialized;
@@ -42,8 +75,9 @@ class EncryptionService {
   Future<String> decryptString(String encryptedText) async {
     _requireInitialized();
     if (encryptedText.startsWith(_prefix)) {
-      return utf8.decode(await _decrypt(
-          base64.decode(encryptedText.substring(_prefix.length))));
+      return utf8.decode(
+        await _decrypt(base64.decode(encryptedText.substring(_prefix.length))),
+      );
     }
     if (encryptedText.startsWith('con:')) {
       throw const FormatException('Unsupported encryption version');
@@ -52,8 +86,12 @@ class EncryptionService {
   }
 
   String _decryptLegacy(Uint8List bytes) {
+    final params = _legacyParams;
+    if (params == null) {
+      throw const FormatException('Expected authenticated data');
+    }
     final decoder = pc.PaddedBlockCipher('AES/SIC/PKCS7')
-      ..init(false, pc.PaddedBlockCipherParameters(_legacyParams, null));
+      ..init(false, pc.PaddedBlockCipherParameters(params, null));
     return utf8.decode(decoder.process(bytes));
   }
 
@@ -83,9 +121,15 @@ class EncryptionService {
     _requireInitialized();
     final random = Random.secure();
     final nonce = Uint8List.fromList(
-        List.generate(_nonceLength, (_) => random.nextInt(256)));
+      List.generate(_nonceLength, (_) => random.nextInt(256)),
+    );
     final encrypted = await cipher.process(
-        true, _key, nonce, _header, Uint8List.fromList(data));
+      true,
+      _key,
+      nonce,
+      _header,
+      Uint8List.fromList(data),
+    );
     return Uint8List(nonce.length + encrypted.length)
       ..setAll(0, nonce)
       ..setAll(nonce.length, encrypted);
@@ -97,8 +141,13 @@ class EncryptionService {
     }
     // Both implementations verify the tag before returning plaintext. Never
     // fall back to the unauthenticated legacy decoder after a v1 failure.
-    return cipher.process(false, _key, payload.sublist(0, _nonceLength),
-        _header, payload.sublist(_nonceLength));
+    return cipher.process(
+      false,
+      _key,
+      payload.sublist(0, _nonceLength),
+      _header,
+      payload.sublist(_nonceLength),
+    );
   }
 
   void _requireInitialized() {

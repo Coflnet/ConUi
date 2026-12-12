@@ -11,6 +11,7 @@ public class InMemorySyncStore : ISyncStore
     private readonly ConcurrentDictionary<(Guid UserId, string BlobType, string BlobId), UserObject> _userObjects = new();
     private readonly ConcurrentDictionary<(Guid UserId, string DeviceId), UserDevice> _devices = new();
     private readonly ConcurrentDictionary<Guid, UserStorageLimit> _storageLimits = new();
+    private readonly ConcurrentDictionary<Guid, SyncKeyRegistration> _syncKeys = new();
 
     public Task InsertSyncEntryAsync(SyncEntry entry)
     {
@@ -31,6 +32,25 @@ public class InMemorySyncStore : ISyncStore
     {
         _userObjects[(userObject.UserId, userObject.BlobType, userObject.BlobId)] = userObject;
         return Task.CompletedTask;
+    }
+
+    public virtual Task<bool> HasLiveObjectsAsync(Guid userId) =>
+        Task.FromResult(_userObjects.Values.Any(e => e.UserId == userId && !e.IsDeleted && !string.IsNullOrEmpty(e.S3Key)));
+
+    public Task<SyncKeyRegistration?> GetSyncKeyAsync(Guid userId) => Task.FromResult(_syncKeys.GetValueOrDefault(userId));
+
+    public Task<bool> TryRegisterSyncKeyAsync(Guid userId, string keyId, bool legacy) =>
+        Task.FromResult(_syncKeys.TryAdd(userId, new(keyId, legacy)));
+
+    public Task<bool> TrySetSyncKeyBackupAsync(Guid userId, string keyId, string? wrappedKey)
+    {
+        while (_syncKeys.TryGetValue(userId, out var registration) && registration.KeyId == keyId)
+        {
+            if (_syncKeys.TryUpdate(userId, registration with { WrappedKey = wrappedKey }, registration))
+                return Task.FromResult(true);
+        }
+
+        return Task.FromResult(false);
     }
 
     public Task<UserDevice?> GetDeviceAsync(Guid userId, string deviceId)

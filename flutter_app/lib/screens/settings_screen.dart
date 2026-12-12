@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../backup/backup_byte_format.dart';
+import '../backup/backup_password_dialog.dart';
 import '../backup/backup_create_screen.dart';
 import '../backup/backup_service.dart';
 import '../backup/restore_screen.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../services/app_settings_service.dart';
 import '../services/auth_service.dart';
+import '../services/sync_key_store.dart';
 import '../services/sync_service.dart';
 import '../services/database_service.dart';
 import '../widgets/sync_prompt.dart';
@@ -104,6 +106,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _changeKeyBackup(bool enable) async {
+    final sync = context.read<SyncService>();
+    final l10n = AppLocalizations.of(context);
+    if (enable) {
+      await showBackupPasswordDialog<bool>(context, confirm: true, syncKey: true,
+          submit: (password) async {
+        await sync.setPasswordBackup(password);
+        return true;
+      });
+      return;
+    }
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.syncKeyRemove),
+        content: Text(l10n.syncKeyRemoveHint),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l10n.syncKeyRemoveAction)),
+        ],
+      ),
+    );
+    if (!mounted || remove != true) return;
+    try {
+      await sync.setPasswordBackup(null);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.syncKeyBackupFailed)));
+    }
+  }
+
   Future<void> _logout() async {
     final l10n = AppLocalizations.of(context);
     final confirmed = await showDialog<bool>(
@@ -156,6 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await db.clearAllData();
       await LocalDraftStore.clearAll();
       await auth.logout();
+      await SyncKeyStore.clearAll();
     }
   }
 
@@ -269,6 +302,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: SyncProgressIndicator(sync: sync),
+            ),
+          if (sync.isUnlocked)
+            SwitchListTile(
+              secondary: const Icon(Icons.key),
+              title: Text(l10n.syncKeyBackupTitle),
+              subtitle: Text(sync.hasPasswordBackup ? l10n.syncKeyBackedUp : l10n.syncKeyLocal),
+              value: sync.hasPasswordBackup,
+              onChanged: isSyncing ? null : _changeKeyBackup,
             ),
           if (lastSyncTime != null)
             ListTile(

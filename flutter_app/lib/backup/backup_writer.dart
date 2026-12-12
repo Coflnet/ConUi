@@ -42,6 +42,7 @@ class BackupWriter {
   Future<BackupWriteResult> write({
     required BackupDataSource source,
     required OutputStream output,
+    Map<String, dynamic>? syncKey,
     DateTime Function() now = DateTime.now,
     BackupCancelCheck? isCancelled,
     BackupProgressCallback? onProgress,
@@ -134,6 +135,14 @@ class BackupWriter {
       ArchiveFile.bytes(BackupEntryNames.manifest, manifestBytes)
         ..lastModTime = now().millisecondsSinceEpoch ~/ 1000,
     );
+
+    if (syncKey != null) {
+      encoder.add(
+        ArchiveFile.bytes(BackupEntryNames.syncKey, utf8.encode(jsonEncode(syncKey)))
+          ..compression = CompressionType.none
+          ..lastModTime = now().millisecondsSinceEpoch ~/ 1000,
+      );
+    }
 
     final readmeBytes =
         utf8.encode(buildBackupReadmeText(createdAt: manifest.createdAt));

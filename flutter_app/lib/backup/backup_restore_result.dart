@@ -9,11 +9,13 @@ class RestoreResult {
   final BackupManifest manifest;
   final List<EntityMergeResult> entities;
   final List<RecordingRestoreResult> recordings;
+  final bool syncKeyRestoreFailed;
 
   const RestoreResult({
     required this.manifest,
     required this.entities,
     required this.recordings,
+    this.syncKeyRestoreFailed = false,
   });
 
   int _entityCount(MergeOutcome outcome) =>
@@ -38,6 +40,7 @@ class RestoreResult {
       _recordingCount(RecordingOutcome.invalidId);
 
   bool get hasWarnings =>
+      syncKeyRestoreFailed ||
       recordingsConflictCount > 0 ||
       recordingsChecksumMismatchCount > 0 ||
       recordingsInvalidIdCount > 0;

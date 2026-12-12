@@ -22,6 +22,7 @@ public class SyncCommitAuthorizationTests
         await using var factory = new TestWebApplicationFactory();
         using var client = await factory.StartAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestAuthHelper.MintTokenWithSub(factory, Owner.ToString()));
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
 
         var response = await client.PostAsJsonAsync("/api/sync/commit", new CommitEntry
         {
@@ -43,6 +44,7 @@ public class SyncCommitAuthorizationTests
         await using var factory = new TestWebApplicationFactory();
         using var client = await factory.StartAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestAuthHelper.MintTokenWithSub(factory, Owner.ToString()));
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
         var response = await client.PostAsJsonAsync("/api/sync/commit", new CommitEntry
         {
             BlobType = "person", BlobId = "p1", S3Key = key, Size = 42
@@ -63,6 +65,7 @@ public class SyncCommitAuthorizationTests
         await using var factory = new TestWebApplicationFactory();
         using var client = await factory.StartAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestAuthHelper.MintTokenWithSub(factory, Owner.ToString()));
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
         var upload = await client.PostAsJsonAsync("/api/sync/upload", new BlobUploadRequest { BlobType = blobType, BlobId = blobId });
         Assert.That(upload.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         var commit = await client.PostAsJsonAsync("/api/sync/commit", new CommitEntry
@@ -79,6 +82,7 @@ public class SyncCommitAuthorizationTests
         await using var factory = new TestWebApplicationFactory();
         using var client = await factory.StartAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestAuthHelper.MintTokenWithSub(factory, Owner.ToString()));
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
         var response = await client.PostAsJsonAsync("/api/sync/commit/batch", new BatchCommitRequest
         {
             Entries = [new CommitEntry { BlobType = "person", BlobId = "p1", S3Key = $"{Guid.NewGuid()}/person/p1_123" }]

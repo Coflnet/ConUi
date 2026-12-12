@@ -21,6 +21,7 @@ What's inside:
   data.json          - every person, connection, place, story ("event") and
                        object, as plain, readable JSON text. Each story's
                        "description" field is its transcript.
+  sync-key.json      - the local sync key, if available. Keep it private.
   recordings/*.wav   - the ORIGINAL audio recordings of family stories, one
                        plain WAV file per recording (playable in any media
                        player - VLC, Windows Media Player, QuickTime, ...).
@@ -54,6 +55,8 @@ Inhalt:
                        ("event") und jedes Objekt, als reiner, lesbarer
                        JSON-Text. Das Feld "description" einer Geschichte
                        ist ihr Transkript.
+  sync-key.json      - der lokale Synchronisierungsschlüssel, falls vorhanden.
+                       Bewahre ihn an einem privaten Ort auf.
   recordings/*.wav   - die ORIGINAL-Tonaufnahmen der Familiengeschichten,
                        je eine normale WAV-Datei pro Aufnahme (abspielbar
                        mit jedem Medienplayer - VLC, Windows Media Player,

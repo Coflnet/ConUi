@@ -195,7 +195,7 @@ void main() {
       RestoreScreen(backupService: service), locale: const Locale('de')));
     await _settle(tester);
 
-    expect(find.text('Diese Datei ist unvollständig, beschädigt oder keine Sicherung der App. Wählen Sie die ursprüngliche ZIP-Sicherung oder laden Sie sie erneut herunter und versuchen Sie es noch einmal.'), findsOneWidget);
+    expect(find.textContaining('Wähle die ursprüngliche Sicherungsdatei'), findsOneWidget);
     expect(find.textContaining('FormatException'), findsNothing);
     expect(find.textContaining('archive'), findsNothing);
     expect(tester.takeException(), isNull);

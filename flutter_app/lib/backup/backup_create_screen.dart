@@ -9,6 +9,7 @@ import 'backup_byte_format.dart';
 import 'backup_destination.dart';
 import 'backup_export.dart';
 import 'backup_manifest.dart';
+import 'backup_password_dialog.dart';
 import 'backup_preview_text.dart';
 import 'backup_progress.dart';
 import 'backup_service.dart';
@@ -46,6 +47,7 @@ class _BackupCreateScreenState extends State<BackupCreateScreen> {
   late final BackupExportOffer _exportOffer;
   _Step _step = _Step.loadingPlan;
   BackupPlan? _plan;
+  bool _encrypt = false;
 
   bool _cancelRequested = false;
   BackupProgress? _progress;
@@ -84,6 +86,16 @@ class _BackupCreateScreenState extends State<BackupCreateScreen> {
   }
 
   Future<void> _confirmAndStart() async {
+    String? password;
+    if (_encrypt) {
+      password = await showBackupPasswordDialog<String>(
+        context,
+        confirm: true,
+        submit: (password) async => password,
+      );
+      if (!mounted || password == null) return;
+    }
+
     final plan = _plan;
     if (kIsWeb && plan != null && plan.recordingBytes > BackupService.webSizeWarnThresholdBytes) {
       final l10n = AppLocalizations.of(context);
@@ -105,7 +117,7 @@ class _BackupCreateScreenState extends State<BackupCreateScreen> {
           ],
         ),
       );
-      if (proceed != true) return;
+      if (!mounted || proceed != true) return;
     }
 
     setState(() {
@@ -115,6 +127,8 @@ class _BackupCreateScreenState extends State<BackupCreateScreen> {
     });
 
     final outcome = await _service.createBackup(
+      password: password,
+      plan: plan,
       isCancelled: () => _cancelRequested,
       onProgress: (p) {
         if (mounted) setState(() => _progress = p);
@@ -126,6 +140,12 @@ class _BackupCreateScreenState extends State<BackupCreateScreen> {
       _outcome = outcome;
       _step = _Step.done;
     });
+  }
+
+  @override
+  void dispose() {
+    _cancelRequested = true;
+    super.dispose();
   }
 
   @override
@@ -153,26 +173,40 @@ class _BackupCreateScreenState extends State<BackupCreateScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(l10n.backupPreviewTitle, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Text(backupPreviewCountsText(l10n, plan.counts)),
-          const SizedBox(height: 8),
-          Text(l10n.backupRecordingsSummary(plan.recordingCount, plan.recordingBytes)),
-          if (plan.missingAudioCount > 0) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                l10n.backupMissingAudioWarning(plan.missingAudioCount),
-                style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
-              ),
+          Expanded(
+            child: ListView(
+              children: [
+                Text(l10n.backupPreviewTitle, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Text(backupPreviewCountsText(l10n, plan.counts)),
+                const SizedBox(height: 8),
+                Text(l10n.backupRecordingsSummary(plan.recordingCount, plan.recordingBytes)),
+                if (plan.missingAudioCount > 0) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      l10n.backupMissingAudioWarning(plan.missingAudioCount),
+                      style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Text(plan.includesSyncKey ? l10n.backupIncludesSyncKey : l10n.backupNoSyncKey),
+                if (!_encrypt) Text(l10n.backupPlaintextWarning),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.backupEncrypt),
+                  value: _encrypt,
+                  onChanged: (value) => setState(() => _encrypt = value),
+                ),
+              ],
             ),
-          ],
-          const Spacer(),
+          ),
           SizedBox(
             width: double.infinity,
             child: FilledButton(

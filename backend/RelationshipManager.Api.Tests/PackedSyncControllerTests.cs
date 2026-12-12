@@ -29,6 +29,7 @@ public class PackedSyncControllerTests
         using var client = await factory.StartAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             TestAuthHelper.MintTokenWithSub(factory, Guid.NewGuid().ToString()));
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
         var updates = await client.PostAsJsonAsync("/api/sync/updates", new { lastSyncVersion = 0 });
         var body = await updates.Content.ReadFromJsonAsync<JsonElement>();
         var caps = body.GetProperty("batching");
@@ -55,6 +56,7 @@ public class PackedSyncControllerTests
         var owner = Guid.NewGuid();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             TestAuthHelper.MintTokenWithSub(factory, owner.ToString()));
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
         var ciphertext = "con:v1:" + Convert.ToBase64String(new byte[40]);
         var entries = new[] { new { blobType = "person", blobId = "alice", checksum = new string('a', 64), data = ciphertext, isDeleted = false } };
         Assert.That((await client.PostAsJsonAsync("/api/sync/upload/batch", new { entries })).StatusCode, Is.EqualTo(HttpStatusCode.OK));

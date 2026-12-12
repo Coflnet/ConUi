@@ -109,7 +109,8 @@ Widget _wrap(DatabaseService db, Widget child, {AccountPromptAuth? auth}) {
 // one settle to let the callback fire and start the I/O, then another to
 // let the resulting setState's rebuild land - one round alone is flaky.
 Future<void> _settle(WidgetTester tester) async {
-  for (var i = 0; i < 2; i++) {
+  for (var i = 0; i < 100; i++) {
+    if (i >= 2 && find.byType(LinearProgressIndicator).evaluate().isEmpty) return;
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
   }

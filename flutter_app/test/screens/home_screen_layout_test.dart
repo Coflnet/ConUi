@@ -58,7 +58,9 @@ void main() {
           {'auth_token': 'fake.token.value', 'user_id': 'u1'});
     }
     final auth = AuthService(
-        httpClient: MockClient((_) async => http.Response('{}', 503)));
+        httpClient: MockClient((request) async => request.url.path == '/api/sync/key'
+            ? http.Response('{"mode":"legacy"}', 200)
+            : http.Response('{}', 503)));
     await tester.runAsync(auth.initialize);
     final sync = SyncService(db, auth);
     if (password) {

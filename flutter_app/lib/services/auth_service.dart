@@ -349,12 +349,13 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<http.Response> authenticatedPost(
-      String path, Map<String, dynamic> body) async {
+      String path, Map<String, dynamic> body, {String? syncKeyId}) async {
     return _http.post(
       Uri.parse('$baseUrl$path'),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $_token',
+        if (syncKeyId != null) 'X-Con-Sync-Key': syncKeyId,
       },
       body: jsonEncode(body),
     );
@@ -362,12 +363,13 @@ class AuthService extends ChangeNotifier {
 
   // HTTP helper for posting raw bytes (for proxy uploads)
   Future<http.Response> authenticatedPostBytes(
-      String path, List<int> body) async {
+      String path, List<int> body, {String? syncKeyId}) async {
     return _http.post(
       Uri.parse('$baseUrl$path'),
       headers: {
         'Content-Type': 'application/octet-stream',
         'Authorization': 'Bearer $_token',
+        if (syncKeyId != null) 'X-Con-Sync-Key': syncKeyId,
       },
       body: body,
     );

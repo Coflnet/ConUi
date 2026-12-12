@@ -49,7 +49,8 @@ class _WebBackupWriteTarget implements BackupWriteTarget {
   Future<BackupSaveLocation> commit() async {
     final bytes = _bytes ?? (output as OutputMemoryStream).getBytes();
     final parts = <JSAny>[bytes.toJS].toJS;
-    final blob = web.Blob(parts, web.BlobPropertyBag(type: 'application/zip'));
+    final mimeType = fileName.endsWith('.zip') ? 'application/zip' : 'application/octet-stream';
+    final blob = web.Blob(parts, web.BlobPropertyBag(type: mimeType));
     final url = web.URL.createObjectURL(blob);
     final anchor = web.HTMLAnchorElement()
       ..href = url

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RelationshipManager.Api.Auth;
 using RelationshipManager.Api.Errors;
+using RelationshipManager.Api.Http;
 using RelationshipManager.Api.Models;
 using RelationshipManager.Api.Services;
 
@@ -38,12 +39,14 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
     public Task<IActionResult> Shares() => Run(async actor => await sharing.GetShares(actor));
 
     [HttpPost("preferences")]
+    [RequireSyncKey]
     [RequestSizeLimit(275000)]
     public Task<IActionResult> Preferences(SharePreferences request) =>
         Run(async actor => new { Revision = await sharing.Preferences(actor, request) });
 
     [EnableRateLimiting("share-invitations")]
     [HttpPost("invites")]
+    [RequireSyncKey]
     public Task<IActionResult> Invite(CreateShareInvite invite) => Run(async actor =>
     {
         var grant = await sharing.Invite(actor, invite, (await auth.GetUserById(actor))?.Name);
@@ -57,6 +60,7 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
 
     [EnableRateLimiting("share-invitations")]
     [HttpPost("invites/{invite:guid}/request")]
+    [RequireSyncKey]
     public Task<IActionResult> RequestAccess(Guid invite, RequestShareAccess request) => Run(async actor =>
     {
         var user = await auth.GetUserById(actor);
@@ -69,12 +73,15 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
 
     [EnableRateLimiting("share-invitations")]
     [HttpPost("invites/{invite:guid}/rekey")]
+    [RequireSyncKey]
     public Task<IActionResult> Rekey(Guid invite, StartShareRotation request) => Run(async actor => await sharing.StartRotation(actor, invite, request));
 
     [HttpPost("invites/{invite:guid}/finish-rekey")]
+    [RequireSyncKey]
     public Task<IActionResult> FinishRekey(Guid invite, CompleteShareRotation request) => Run(async actor => await sharing.CompleteRotation(actor, invite, request));
 
     [HttpPost("invites/{invite:guid}/retain")]
+    [RequireSyncKey]
     public Task<IActionResult> Retain(Guid invite, RetainSharedContributions request) => Run(async actor => await sharing.Retain(actor, invite, request));
 
     [HttpPost("invites/{invite:guid}/permission")]
@@ -106,6 +113,7 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
     public Task<IActionResult> Record(Guid owner, Guid record) => Run(async actor => await sharing.Record(actor, owner, record));
 
     [HttpPost("owners/{owner:guid}/records")]
+    [RequireSyncKey]
     [RequestSizeLimit(1200000)]
     public Task<IActionResult> Write(Guid owner, WriteSharedRecord request) =>
         Run(async actor => new { Revision = await sharing.Write(actor, owner, request, (await auth.GetUserById(actor))?.Name) });
@@ -114,6 +122,7 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
     public Task<IActionResult> Reserve(ReserveSharedFile file) => Run(async actor => await files.Reserve(actor, file));
 
     [HttpPost("files/{story:guid}/{upload:guid}/{file:guid}/{chunk:int}")]
+    [RequireSyncKey]
     [RequestSizeLimit(SharingFiles.EncryptedChunkLimit)]
     public Task<IActionResult> Upload(Guid story, Guid upload, Guid file, int chunk) => Run(async actor =>
     {

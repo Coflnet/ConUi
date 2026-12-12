@@ -12,10 +12,17 @@ public class CassandraSyncStore : ISyncStore
     private readonly Lazy<Table<UserObject>> _userObjectsTable;
     private readonly Lazy<Table<UserDevice>> _userDevicesTable;
     private readonly Lazy<Table<UserStorageLimit>> _storageLimitsTable;
+    private readonly Lazy<Cassandra.ISession> _syncKeysSession;
 
     public CassandraSyncStore(ICassandraConnection connection)
     {
         _connection = connection;
+        _syncKeysSession = new(() =>
+        {
+            var session = _connection.Session;
+            session.Execute("CREATE TABLE IF NOT EXISTS sync_keys_v1 (user_id uuid PRIMARY KEY, key_id text, legacy boolean, wrapped_key text)");
+            return session;
+        });
 
         // Every table is built lazily (and CreateIfNotExists only runs then), so constructing
         // this store never opens a Cassandra connection by itself.
@@ -105,6 +112,36 @@ public class CassandraSyncStore : ISyncStore
 
     public async Task UpsertUserObjectAsync(UserObject userObject)
         => await _userObjectsTable.Value.Insert(userObject).ExecuteAsync();
+
+    public async Task<bool> HasLiveObjectsAsync(Guid userId)
+    {
+        var objects = await _userObjectsTable.Value.Where(e => e.UserId == userId)
+            .Select(e => new { e.IsDeleted, e.S3Key }).SetConsistencyLevel(ConsistencyLevel.LocalQuorum).ExecuteAsync();
+        return objects.Any(e => !e.IsDeleted && !string.IsNullOrEmpty(e.S3Key));
+    }
+
+    public async Task<SyncKeyRegistration?> GetSyncKeyAsync(Guid userId)
+    {
+        var rows = await _syncKeysSession.Value.ExecuteAsync(
+            new SimpleStatement("SELECT key_id, legacy, wrapped_key FROM sync_keys_v1 WHERE user_id = ?", userId)
+                .SetConsistencyLevel(ConsistencyLevel.LocalQuorum));
+        var row = rows.FirstOrDefault();
+        return row == null ? null : new(row.GetValue<string>("key_id"), row.GetValue<bool>("legacy"),
+            row.GetValue<string?>("wrapped_key"));
+    }
+
+    public Task<bool> TryRegisterSyncKeyAsync(Guid userId, string keyId, bool legacy) =>
+        ApplySyncKeyChange("INSERT INTO sync_keys_v1 (user_id, key_id, legacy) VALUES (?, ?, ?) IF NOT EXISTS", userId, keyId, legacy);
+
+    public Task<bool> TrySetSyncKeyBackupAsync(Guid userId, string keyId, string? wrappedKey) =>
+        ApplySyncKeyChange("UPDATE sync_keys_v1 SET wrapped_key = ? WHERE user_id = ? IF key_id = ?", wrappedKey, userId, keyId);
+
+    private async Task<bool> ApplySyncKeyChange(string query, params object?[] values)
+    {
+        var rows = await _syncKeysSession.Value.ExecuteAsync(new SimpleStatement(query, values)
+            .SetConsistencyLevel(ConsistencyLevel.LocalQuorum).SetSerialConsistencyLevel(ConsistencyLevel.LocalSerial));
+        return rows.First().GetValue<bool>("[applied]");
+    }
 
     public async Task<UserDevice?> GetDeviceAsync(Guid userId, string deviceId)
     {

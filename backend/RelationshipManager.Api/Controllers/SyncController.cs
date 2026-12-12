@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RelationshipManager.Api.Errors;
+using RelationshipManager.Api.Http;
 using RelationshipManager.Api.Models;
 using RelationshipManager.Api.Services;
 
@@ -55,6 +56,7 @@ public class SyncController : ControllerBase
     /// Get a pre-signed URL to upload a blob
     /// </summary>
     [HttpPost("upload")]
+    [RequireSyncKey]
     public async Task<ActionResult<BlobUploadResponse>> GetUploadUrl([FromBody] BlobUploadRequest request)
     {
         var userId = GetUserId();
@@ -110,6 +112,7 @@ public class SyncController : ControllerBase
     /// Commit an uploaded blob (call after successful upload to S3)
     /// </summary>
     [HttpPost("commit")]
+    [RequireSyncKey]
     public async Task<ActionResult> CommitUpload([FromBody] CommitEntry commit)
     {
         var userId = GetUserId();
@@ -130,6 +133,7 @@ public class SyncController : ControllerBase
     /// Batch commit multiple blobs
     /// </summary>
     [HttpPost("commit/batch")]
+    [RequireSyncKey]
     public async Task<ActionResult> BatchCommit([FromBody] BatchCommitRequest request)
     {
         var userId = GetUserId();
@@ -150,6 +154,7 @@ public class SyncController : ControllerBase
     /// Mark a blob as deleted
     /// </summary>
     [HttpDelete("{blobType}/{blobId}")]
+    [RequireSyncKey]
     public async Task<ActionResult> DeleteEntry(string blobType, string blobId)
     {
         var userId = GetUserId();
@@ -202,6 +207,7 @@ public class SyncController : ControllerBase
     /// Proxy upload - uploads blob data directly through the backend
     /// </summary>
     [HttpPost("proxy-upload/{blobType}/{blobId}")]
+    [RequireSyncKey]
     [RequestSizeLimit(52_428_800)] // 50MB limit
     public async Task<ActionResult> ProxyUpload(string blobType, string blobId, [FromQuery] long version)
     {
@@ -280,6 +286,7 @@ public class SyncController : ControllerBase
     }
 
     [HttpPost("upload/batch")]
+    [RequireSyncKey]
     [RequestSizeLimit(8 * 1024 * 1024)]
     public async Task<ActionResult> UploadPackedBatch([FromBody] PackedUploadRequest request)
     {

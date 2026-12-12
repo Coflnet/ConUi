@@ -8,6 +8,7 @@ import '../models/models.dart';
 import 'auth_service.dart';
 import 'database_service.dart';
 import 'encryption_service.dart';
+import 'sync_key_store.dart';
 import 'recording_file_store.dart';
 import 'wav.dart';
 import '../backup/database_backup_adapter.dart';
@@ -119,23 +120,29 @@ class SyncService extends ChangeNotifier {
   String? _lastError;
   DateTime? _lastSyncTime;
 
-  /// True when the user is signed in but the encryption key hasn't been
-  /// derived yet (e.g. right after an app restart, before they've
-  /// re-entered their password) - see the class doc comment. While this is
-  /// true, sync is skipped entirely rather than ever risking an
-  /// unencrypted upload.
+  SyncKeyStore? _keyStore;
+  String? _registeredId;
+  String? _wrappedKey;
+  bool _legacy = false;
+  bool _verifyingLegacy = false;
+  bool get hasPasswordBackup => _wrappedKey != null;
+  bool get hasOriginalPassword => _legacy;
+  bool get needsAccountConfirmation => _lastError == 'different_sync_account';
+  String? get accountId => _auth.userId;
   String? _encryptionUserId;
   String? _encryptionSalt;
   bool _needsEncryptionPassword = false;
   bool get needsEncryptionPassword => _needsEncryptionPassword;
-  bool get isUnlocked => _keyMatchesAccount;
-  EncryptionService? get accountEncryption => _keyMatchesAccount ? _encryption : null;
+  bool get isUnlocked => !_verifyingLegacy && _keyMatchesAccount;
+  EncryptionService? get accountEncryption => isUnlocked ? _encryption : null;
   Future<void> Function()? syncSharedRecords;
 
   SyncService(this._db, this._auth,
       {http.Client? httpClient, RecordingFileStore? recordingFileStore})
       : _http = httpClient ?? http.Client(),
-        _recordings = recordingFileStore ?? createRecordingFileStore();
+        _recordings = recordingFileStore ?? createRecordingFileStore() {
+    _auth.addListener(_authChanged);
+  }
 
   bool get isSyncing => _isSyncing;
 
@@ -150,7 +157,7 @@ class SyncService extends ChangeNotifier {
   // Safe notify that avoids calling during build
   void _safeNotifyListeners() {
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      notifyListeners();
+      if (hasListeners) notifyListeners();
     });
     SchedulerBinding.instance.ensureVisualUpdate();
   }
@@ -164,48 +171,225 @@ class SyncService extends ChangeNotifier {
       _encryptionUserId == _auth.userId &&
       _encryptionSalt == _currentEncryptionSalt;
 
-  // Initialize encryption with user's password
-  Future<void> initializeEncryption(String password) async {
-    final userId = _auth.userId;
-    final salt = _currentEncryptionSalt;
-    final revision = ++_encryptionRevision;
-    _encryptionUserId = _encryptionSalt = null;
-    _needsEncryptionPassword = true;
-    EncryptionService.instance = null;
-    final encryption = EncryptionService();
-    await encryption.initializeWithPassword(password, salt);
-    if (!_auth.isAuthenticated ||
-        _auth.userId != userId ||
-        _currentEncryptionSalt != salt ||
-        _encryptionRevision != revision) {
+  // Account changes must also remove the shared file viewer's in-memory key.
+  void _authChanged() {
+    if (_keyStore != null && !_sameAccount(_keyStore!) ||
+        _encryptionUserId != null && !_keyMatchesAccount) {
+      _keyStore = null;
+      _registeredId = _wrappedKey = null;
+      _lastError = null;
+      _legacy = false;
+      lockEncryption();
+    }
+  }
+
+  @override
+  void dispose() {
+    _auth.removeListener(_authChanged);
+    super.dispose();
+  }
+
+  bool _sameAccount(SyncKeyStore store) => _auth.isAuthenticated &&
+      _auth.userId == store.userId && _currentEncryptionSalt == store.salt;
+
+  void _checkAccount(SyncKeyStore store, int revision) {
+    if (!_sameAccount(store) || _encryptionRevision != revision) {
       throw StateError('Account or encryption changed during unlock');
     }
+  }
+
+  void _useKey(EncryptionService encryption, SyncKeyStore store) {
     _encryption = encryption;
-    EncryptionService.instance = encryption;
-    _encryptionUserId = userId;
-    _encryptionSalt = salt;
+    _encryptionUserId = store.userId;
+    _encryptionSalt = store.salt;
+    if (!_verifyingLegacy) EncryptionService.instance = encryption;
     _needsEncryptionPassword = false;
     _safeNotifyListeners();
+  }
+
+  // Check server state before creating anything. A missing key on this
+  // device does not imply a new account. Errors must never trigger enrollment.
+  Future<bool> prepareEncryption({String? confirmedAccount}) async {
+    if (isUnlocked) return true;
+    final userId = _auth.userId;
+    if (!_auth.isAuthenticated || userId == null || _isSyncing || _verifyingLegacy) {
+      return false;
+    }
+    final store = _keyStore = SyncKeyStore(userId, _currentEncryptionSalt);
+    final revision = ++_encryptionRevision;
+    _isSyncing = true;
+    _lastError = null;
+    _needsEncryptionPassword = false;
+    _registeredId = _wrappedKey = null;
+    _legacy = false;
+    _setPhase(SyncPhase.preparing);
+    try {
+      final bound = await store.bindLocalData(confirmed: confirmedAccount == userId);
+      _checkAccount(store, revision);
+      if (!bound) {
+        _lastError = 'different_sync_account';
+        return false;
+      }
+      final response = await _auth.authenticatedGet('/api/sync/key')
+          .timeout(const Duration(seconds: 15));
+      _checkAccount(store, revision);
+      if (response.statusCode != 200) throw StateError('Key lookup failed');
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      EncryptionService? key;
+      switch (data['mode']) {
+        case 'empty':
+          key = EncryptionService()..generateKey();
+          await _register(store, revision, key, legacy: false);
+        case 'legacy':
+          _legacy = true;
+        case 'local':
+          final id = data['keyId'] as String;
+          if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) {
+            throw const FormatException('Invalid sync key ID');
+          }
+          _registeredId = id;
+          _legacy = data['legacy'] == true;
+          _wrappedKey = data['wrappedKey'] as String?;
+          try {
+            key = await store.read(id);
+          } catch (_) {
+            // A damaged local copy can still be recovered from a backup.
+            key = null;
+          }
+        default:
+          throw const FormatException('Unknown sync key mode');
+      }
+      _checkAccount(store, revision);
+      if (key == null) {
+        _needsEncryptionPassword = true;
+        return false;
+      }
+      await store.activate(key.keyId);
+      _checkAccount(store, revision);
+      _useKey(key, store);
+      return true;
+    } catch (_) {
+      if (_sameAccount(store)) _lastError = 'key_unavailable';
+      return false;
+    } finally {
+      _isSyncing = false;
+      _safeNotifyListeners();
+    }
+  }
+
+  Future<void> _register(SyncKeyStore store, int revision, EncryptionService key,
+      {required bool legacy}) async {
+    // Persist before the atomic claim, including when its response is lost.
+    await store.save(key);
+    _checkAccount(store, revision);
+    final response = await _auth.authenticatedPost('/api/sync/key', {
+      'keyId': key.keyId, 'legacy': legacy,
+    }).timeout(const Duration(seconds: 15));
+    _checkAccount(store, revision);
+    if (response.statusCode != 200) throw StateError('Key registration failed');
+    _registeredId = key.keyId;
+  }
+
+  Future<EncryptionService> _wrappingKey(String password, SyncKeyStore store) async {
+    if (password.isEmpty) throw const FormatException('Missing password');
+    final wrapper = EncryptionService();
+    await wrapper.initializeWithPassword(password,
+        'key-backup:v1:${store.userId}:${store.salt}:$_registeredId');
+    return wrapper;
+  }
+
+  Future<void> setPasswordBackup(String? password) async {
+    final store = _keyStore;
+    if (!isUnlocked || store == null || _registeredId != _encryption.keyId) {
+      throw StateError('Unlock sync first');
+    }
+    final revision = _encryptionRevision;
+    final wrapped = password == null ? null :
+        await (await _wrappingKey(password, store)).encryptJson(store.backup(_encryption));
+    _checkAccount(store, revision);
+    final response = await _auth.authenticatedPost('/api/sync/key/backup', {
+      'keyId': _registeredId, 'wrappedKey': wrapped,
+    }).timeout(const Duration(seconds: 15));
+    _checkAccount(store, revision);
+    if (response.statusCode != 200) throw StateError('Key backup failed');
+    _wrappedKey = wrapped;
+    _safeNotifyListeners();
+  }
+
+  Future<void> recoverAndSync(String password, {bool useOriginal = false}) async {
+    final store = _keyStore;
+    if (store == null || _isSyncing || !_sameAccount(store) || isUnlocked) {
+      throw StateError('Sync account changed');
+    }
+    final revision = ++_encryptionRevision;
+    final wrapped = _wrappedKey;
+    final id = _registeredId;
+    EncryptionService key;
+    if (wrapped != null && !useOriginal) {
+      if (!wrapped.startsWith('con:v1:')) throw const FormatException('Invalid key backup');
+      final wrapper = await _wrappingKey(password, store);
+      key = store.decode(await wrapper.decryptJson(wrapped));
+    } else if (_legacy) {
+      key = EncryptionService();
+      await key.initializeWithPassword(password, store.salt);
+    } else {
+      throw StateError('Restore a backup containing the key');
+    }
+    _checkAccount(store, revision);
+    if (id != null) {
+      if (key.keyId != id) throw const FormatException('Incorrect key');
+      await store.save(key);
+      await store.activate(id);
+      _checkAccount(store, revision);
+      _useKey(key, store);
+      await forceFullSync();
+      return;
+    }
+
+    // Existing password-derived accounts must decrypt their remote data
+    // before retaining the derived key or enabling any uploads or sharing.
+    _verifyingLegacy = true;
+    _useKey(key, store);
+    try {
+      await syncOnOpen(forceFull: true);
+      _checkAccount(store, revision);
+      if (_lastError != null) throw StateError('Could not verify key');
+      await _register(store, revision, key, legacy: true);
+      await store.activate(key.keyId);
+      _checkAccount(store, revision);
+    } catch (_) {
+      lockEncryption();
+      rethrow;
+    } finally {
+      _verifyingLegacy = false;
+    }
+    _useKey(key, store);
+    await syncSharedRecords?.call();
+    _checkAccount(store, revision);
+    await syncOnClose();
+  }
+
+  @visibleForTesting
+  Future<void> initializeEncryption(String password) async {
+    final store = SyncKeyStore(_auth.userId!, _currentEncryptionSalt);
+    lockEncryption();
+    final revision = _encryptionRevision;
+    final key = EncryptionService();
+    await key.initializeWithPassword(password, store.salt);
+    _checkAccount(store, revision);
+    _useKey(key, store);
   }
 
   void lockEncryption() {
     _encryptionUserId = _encryptionSalt = null;
     EncryptionService.instance = null;
     _encryptionRevision++;
-    _needsEncryptionPassword = true;
+    _encryption = EncryptionService();
+    _needsEncryptionPassword = _auth.isAuthenticated;
     _safeNotifyListeners();
   }
 
-  /// Guard shared by [syncOnOpen] and [syncOnClose]: sync only ever runs
-  /// with a working encryption key. Data is encrypted on this device before
-  /// it is ever written to a blob that leaves it (see _uploadPersonBlob and
-  /// friends), so if the key isn't available yet - most commonly right
-  /// after an app restart, when the token was restored from storage but the
-  /// user hasn't re-entered their password this session - sync must be
-  /// skipped rather than either uploading plaintext or failing to decrypt
-  /// what it downloads. [needsEncryptionPassword] exposes this so the UI
-  /// can prompt for the password instead of the sync just silently doing
-  /// nothing forever.
+  // Never negotiate uploads while locked or using a different identity.
   bool _requireEncryptionOrSkip() {
     if (_keyMatchesAccount) {
       _needsEncryptionPassword = false;
@@ -228,7 +412,7 @@ class SyncService extends ChangeNotifier {
 
   Future<http.Response> _syncPost(String path, Map<String, dynamic> body) {
     _checkSyncSession();
-    return _auth.authenticatedPost(path, body);
+    return _auth.authenticatedPost(path, body, syncKeyId: _registeredId);
   }
 
   Future<http.Response> _syncGet(String path) {
@@ -277,10 +461,31 @@ class SyncService extends ChangeNotifier {
       _checkResponse(response, 'updates');
       final data = jsonDecode(response.body);
       _readBatching(data['batching']);
-      final entries = (data['entries'] as List)
-          .map((e) => _SyncEntry.fromJson(e))
-          .where((entry) => entry.blobType != _recordingBlobType)
-          .toList();
+      final updates = (data['entries'] as List).map((e) => _SyncEntry.fromJson(e));
+      final entries = updates.where((e) => e.blobType != _recordingBlobType).toList();
+      if (_verifyingLegacy && entries.isNotEmpty && entries.first.isDeleted) {
+        // Verify a live blob before applying any unauthenticated deletions.
+        final live = entries.indexWhere((e) => !e.isDeleted);
+        if (live > 0) entries.insert(0, entries.removeAt(live));
+      }
+      if (_verifyingLegacy && !entries.any((e) => !e.isDeleted)) {
+        // An interrupted recording upload may only have committed audio.
+        final chunk = updates.where((e) => !e.isDeleted).firstOrNull;
+        if (chunk != null) {
+          final url = await _syncGet('/api/sync/download/$_recordingBlobType/${chunk.blobId}');
+          _checkResponse(url, 'recording download URL');
+          final blob = await _http.get(Uri.parse(jsonDecode(url.body)['downloadUrl']));
+          _checkResponse(blob, 'recording download');
+          await _encryption.decryptBytes(blob.bodyBytes);
+        } else {
+          final sharing = await _syncGet('/api/sharing');
+          _checkResponse(sharing, 'sharing');
+          final state = jsonDecode(sharing.body);
+          final sample = state['preferences'] ?? (state['keys'] as Map).values.first;
+          await _encryption.decryptJson(sample);
+        }
+        _checkSyncSession();
+      }
       _setPhase(SyncPhase.downloading, entries.length);
 
       final prefetched = <_SyncEntry, ({String? data, String? downloadUrl})>{};
@@ -311,7 +516,7 @@ class SyncService extends ChangeNotifier {
       await _db.saveSyncIndex(localIndex);
       _checkSyncSession();
 
-      await syncSharedRecords?.call();
+      if (!_verifyingLegacy) await syncSharedRecords?.call();
       _lastSyncTime = DateTime.now();
     } catch (e) {
       _lastError = e.toString();
@@ -325,7 +530,7 @@ class SyncService extends ChangeNotifier {
 
   // Sync on app close - upload pending changes
   Future<void> syncOnClose() async {
-    if (!_auth.isAuthenticated || _isSyncing) return;
+    if (!_auth.isAuthenticated || _isSyncing || _verifyingLegacy) return;
     if (!_requireEncryptionOrSkip()) return;
 
     _isSyncing = true;
@@ -360,6 +565,7 @@ class SyncService extends ChangeNotifier {
 
       final syncedIds = <String>[];
       await _uploadMetadata(metadata, metadataIds, syncedIds);
+      _checkSyncSession();
 
       for (final monthKey in eventMonths) {
         if (await _uploadEventMonthBlob(monthKey)) {
@@ -372,6 +578,7 @@ class SyncService extends ChangeNotifier {
       }
 
       // Upload sync index
+      _checkSyncSession();
       if (!await _uploadSyncIndex()) return;
       _completeItem();
       _setPhase(SyncPhase.finishing);

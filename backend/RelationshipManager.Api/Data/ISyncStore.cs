@@ -18,6 +18,11 @@ public interface ISyncStore
     Task<UserObject?> GetUserObjectAsync(Guid userId, string blobType, string blobId);
     Task<List<UserObject>> GetUserObjectsAsync(Guid userId);
     Task UpsertUserObjectAsync(UserObject userObject);
+    Task<bool> HasLiveObjectsAsync(Guid userId);
+
+    Task<SyncKeyRegistration?> GetSyncKeyAsync(Guid userId);
+    Task<bool> TryRegisterSyncKeyAsync(Guid userId, string keyId, bool legacy);
+    Task<bool> TrySetSyncKeyBackupAsync(Guid userId, string keyId, string? wrappedKey);
 
     Task<UserDevice?> GetDeviceAsync(Guid userId, string deviceId);
     Task<List<UserDevice>> GetDevicesAsync(Guid userId);

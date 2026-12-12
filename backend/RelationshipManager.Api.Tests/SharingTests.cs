@@ -257,6 +257,8 @@ public class SharingTests
         using var recipient = new HttpClient { BaseAddress = owner.BaseAddress };
         await Login(owner, "story-owner", "owner@example.com");
         await Login(recipient, "story-reader", "reader@example.com");
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(owner);
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(recipient);
         var ownerProfile = await owner.GetFromJsonAsync<JsonElement>("/api/auth/me");
         var ownerId = ownerProfile.GetProperty("id").GetGuid();
         var grantId = Guid.NewGuid();

@@ -18,7 +18,8 @@ import 'backup_stream_hash.dart';
 /// audio), without writing anything anywhere.
 class BackupPreview {
   final BackupManifest manifest;
-  const BackupPreview({required this.manifest});
+  final bool includesSyncKey;
+  const BackupPreview({required this.manifest, this.includesSyncKey = false});
 }
 
 /// Parses, validates and applies a Relationship Manager backup archive.
@@ -60,7 +61,10 @@ class BackupRestorer {
   /// subtype for anything wrong with the archive itself.
   BackupPreview preview(InputStream input) {
     final opened = _open(input);
-    return BackupPreview(manifest: opened.manifest);
+    return BackupPreview(
+      manifest: opened.manifest,
+      includesSyncKey: opened.archive.findFile(BackupEntryNames.syncKey) != null,
+    );
   }
 
   /// Full structural + checksum verification: every recording's bytes are
@@ -92,6 +96,7 @@ class BackupRestorer {
     }
 
     final dataJson = _readDataJson(opened.archive);
+    _readSyncKey(opened.archive);
     for (final table in backupEntityTables) {
       final actual = (dataJson[table] as List?)?.length ?? 0;
       final expected = opened.manifest.counts[table] ?? 0;
@@ -113,6 +118,7 @@ class BackupRestorer {
     DateTime Function() now = DateTime.now,
     BackupCancelCheck? isCancelled,
     BackupProgressCallback? onProgress,
+    Future<void> Function(Map<String, dynamic>)? importSyncKey,
   }) async {
     void checkCancelled() {
       if (isCancelled != null && isCancelled()) {
@@ -171,11 +177,38 @@ class BackupRestorer {
     checkCancelled();
     await sink.applyEntityRestore(toApply);
 
+    var syncKeyRestoreFailed = false;
+    if (importSyncKey != null) {
+      try {
+        final key = _readSyncKey(opened.archive);
+        if (key != null) await importSyncKey(key);
+      } catch (_) {
+        syncKeyRestoreFailed = true;
+      }
+    }
     return RestoreResult(
       manifest: manifest,
       entities: entityResults,
       recordings: recordingResults,
+      syncKeyRestoreFailed: syncKeyRestoreFailed,
     );
+  }
+
+  Map<String, dynamic>? _readSyncKey(Archive archive) {
+    if (archive.findFile(BackupEntryNames.syncKey) == null) return null;
+    final entry = _requireEntry(archive, BackupEntryNames.syncKey,
+        BackupSafetyLimits.maxSyncKeyBytes, 'sync-key.json');
+    final stream = entry.rawContent?.getStream(decompress: false);
+    if (entry.compression != CompressionType.none ||
+        stream == null ||
+        stream.length > BackupSafetyLimits.maxSyncKeyBytes) {
+      throw BackupFormatException('Invalid sync-key.json size.');
+    }
+    final key = jsonDecode(utf8.decode(stream.toUint8List()));
+    if (key is! Map<String, dynamic>) {
+      throw BackupFormatException('Invalid sync-key.json.');
+    }
+    return key;
   }
 
   Future<RecordingRestoreResult> _restoreOneRecording(

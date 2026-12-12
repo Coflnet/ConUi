@@ -126,7 +126,8 @@ class SharingService extends ChangeNotifier {
     }
     final response = await (body == null
             ? auth.authenticatedGet('/api/sharing$path')
-            : auth.authenticatedPost('/api/sharing$path', body))
+            : auth.authenticatedPost('/api/sharing$path', body,
+                syncKeyId: sync.accountEncryption?.keyId))
         .timeout(const Duration(seconds: 18));
     if (session != _session) {
       throw const SharingFailure('share_account_changed');
@@ -764,7 +765,7 @@ class SharingService extends ChangeNotifier {
       final response = await auth
           .authenticatedPostBytes(
               '/api/sharing/files/${header['id']}/$upload/${file.id}/$index',
-              body)
+              body, syncKeyId: sync.accountEncryption?.keyId)
           .timeout(const Duration(seconds: 30));
       _decode(response);
       index++;

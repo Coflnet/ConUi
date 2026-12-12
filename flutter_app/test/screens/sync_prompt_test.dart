@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:relationship_manager/services/sync_key_store.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -44,10 +46,29 @@ Widget app(SyncService sync, AuthService auth, {String locale = 'en'}) => MultiP
     );
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   setUp(() => SharedPreferences.setMockInitialValues({
         'auth_token': 'fake.token.value',
         'user_id': 'u1',
       }));
+
+  testWidgets('a missing device key offers file restore without a password prompt',
+      (tester) async {
+    final db = createTestDatabaseService();
+    final auth = AuthService(httpClient: MockClient((request) async {
+      expect(request.url.path, '/api/sync/key');
+      expect(request.method, 'GET');
+      return http.Response(jsonEncode({'mode': 'local', 'keyId': 'a' * 64}), 200);
+    }));
+    await tester.runAsync(auth.initialize);
+    final sync = SyncService(db, auth);
+    await tester.pumpWidget(app(sync, auth));
+    await tester.tap(find.text('Sync now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Restore from backup'), findsOneWidget);
+    expect(find.byType(TextFormField), findsNothing);
+    expect(sync.isUnlocked, isFalse);
+  });
 
   testWidgets(
       'locked sync offers password input; cancel and empty input send nothing',
@@ -55,7 +76,8 @@ void main() {
     final db = createTestDatabaseService();
     await tester.runAsync(db.initialize);
     var requests = 0;
-    final auth = AuthService(httpClient: MockClient((_) async {
+    final auth = AuthService(httpClient: MockClient((request) async {
+      if (request.url.path == '/api/sync/key') return http.Response('{"mode":"legacy"}', 200);
       requests++;
       return http.Response('{}', 200);
     }));
@@ -90,6 +112,7 @@ void main() {
     });
     var uploads = 0;
     final auth = AuthService(httpClient: MockClient((r) async {
+      if (r.url.path == '/api/sync/key') return http.Response('{"mode":"legacy"}', 200);
       if (r.url.path == '/api/sync/updates') {
         return http.Response(
             jsonEncode({
@@ -139,6 +162,7 @@ void main() {
     expect(find.textContaining('Could not unlock and sync.'), findsOneWidget);
     expect(find.text('wrong-password'), findsOneWidget);
     expect(uploads, 0);
+    expect(await tester.runAsync(SyncKeyStore.exportKey), isNull);
     expect(sync.isUnlocked, isFalse);
     expect(await tester.runAsync(db.getPendingChanges), isNotEmpty);
     await tester.enterText(find.byType(TextFormField), 'right-password');
@@ -158,6 +182,7 @@ void main() {
     expect(sync.isUnlocked, isTrue);
     expect(sync.lastError, isNull);
     expect(uploads, greaterThan(0));
+    expect((await tester.runAsync(SyncKeyStore.exportKey))?['keyId'], cipher.keyId);
     expect(await tester.runAsync(db.getPendingChanges), isEmpty);
     expect((await tester.runAsync(() => db.getPerson('remote')))!.name,
         'Remote person');
@@ -178,6 +203,7 @@ void main() {
     final release =
         (await tester.runAsync(() async => Completer<void>()))!;
     final auth = AuthService(httpClient: MockClient((request) async {
+      if (request.url.path == '/api/sync/key') return http.Response('{"mode":"legacy"}', 200);
       if (request.url.path == '/api/sync/updates') {
         return http.Response(
             jsonEncode({
@@ -246,10 +272,19 @@ void main() {
     ) async {
       final db = createTestDatabaseService();
       await tester.runAsync(db.initialize);
+      final cipher = EncryptionService();
+      final proof = await tester.runAsync(() async {
+        await cipher.initializeWithPassword('vault-password', 'u1');
+        return cipher.encryptJson({'stories': {}});
+      });
       var unavailable = true;
       var requests = 0;
       final auth = AuthService(
         httpClient: MockClient((request) async {
+          if (request.url.path == '/api/sync/key') return http.Response('{"mode":"legacy"}', 200);
+          if (request.url.path == '/api/sharing') {
+            return http.Response(jsonEncode({'preferences': proof}), 200);
+          }
           requests++;
           expect(request.url.path, '/api/sync/updates');
           return unavailable

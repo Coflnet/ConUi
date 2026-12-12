@@ -121,7 +121,12 @@ void main() {
                   home: home)));
           await tester.tap(find.text('Compose'));
           await tester.pump();
-          for (var frame = 0; frame < 2; frame++) {
+          // Quick Add's SQLite lookups need real time while the loading
+          // indicator keeps scheduling frames in the widget test clock.
+          for (var frame = 0; frame < 100; frame++) {
+            if (frame >= 2 && find.byType(LinearProgressIndicator).evaluate().isEmpty) {
+              break;
+            }
             await tester.runAsync(
                 () => Future<void>.delayed(const Duration(milliseconds: 50)));
             await tester.pump();

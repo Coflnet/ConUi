@@ -20,6 +20,7 @@ public class SyncControllerStorageTests
         using var client = await factory.StartAsync();
         var token = await TestAuthHelper.GetDevTokenAsync(client);
         client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(client);
 
         var response = await client.PostAsJsonAsync("/api/sync/upload", new
         {

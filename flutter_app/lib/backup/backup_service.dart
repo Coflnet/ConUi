@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart' as fp;
 import 'package:flutter/foundation.dart';
@@ -5,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/database_service.dart';
 import '../services/recording_file_store.dart';
+import '../services/sync_key_store.dart';
 import 'backup_destination.dart';
+import 'backup_encryption.dart';
 import 'backup_exceptions.dart';
 import 'backup_format.dart';
 import 'backup_manifest.dart';
@@ -22,12 +26,15 @@ class BackupPlan {
   final int recordingCount;
   final int recordingBytes;
   final int missingAudioCount;
+  final String? syncKeyId;
+  bool get includesSyncKey => syncKeyId != null;
 
   const BackupPlan({
     required this.counts,
     required this.recordingCount,
     required this.recordingBytes,
     required this.missingAudioCount,
+    this.syncKeyId,
   });
 }
 
@@ -61,7 +68,29 @@ class BackupCreateFailed extends BackupCreateOutcome {
 /// over bytes already held in memory.
 class PickedBackupFile {
   final InputStream Function() open;
-  const PickedBackupFile(this.open);
+  final BackupEncryption? _encryption;
+  const PickedBackupFile(this.open) : _encryption = null;
+  PickedBackupFile._unlocked(this.open, this._encryption);
+
+  bool get requiresPassword {
+    if (_encryption != null) return false;
+    final input = open();
+    try {
+      return BackupEncryption.matches(input);
+    } finally {
+      input.closeSync();
+    }
+  }
+
+  Future<PickedBackupFile> unlock(String password) async {
+    final input = open();
+    try {
+      final encryption = await BackupEncryption.unlock(password, input);
+      return PickedBackupFile._unlocked(open, encryption);
+    } finally {
+      await input.close();
+    }
+  }
 }
 
 /// Top-level orchestration for the backup/restore feature: wires the pure
@@ -142,6 +171,7 @@ class BackupService {
       recordingCount: deviceIds.length,
       recordingBytes: recordingBytes,
       missingAudioCount: missingAudioCount,
+      syncKeyId: (await SyncKeyStore.exportKey())?['keyId'],
     );
   }
 
@@ -152,25 +182,40 @@ class BackupService {
   /// [isCancelled] reported a cancellation mid-write - either way, no
   /// partial file is left behind.
   Future<BackupCreateOutcome> createBackup({
+    String? password,
+    BackupPlan? plan,
     BackupProgressCallback? onProgress,
     BackupCancelCheck? isCancelled,
   }) async {
-    final target =
-        await _destinationProviderFactory().prepareTarget(_suggestedFileName(DateTime.now()));
+    final target = await _destinationProviderFactory().prepareTarget(
+        _suggestedFileName(DateTime.now(), encrypted: password != null));
     if (target == null) return const BackupCreateCancelled();
 
     try {
+      final syncKey = await SyncKeyStore.exportKey();
+      if (plan != null && plan.syncKeyId != syncKey?['keyId']) {
+        throw StateError('Sync key changed since backup preview');
+      }
+      final encryption = password == null ? null : await BackupEncryption.create(password);
+      final output = encryption?.wrapOutput(target.output) ?? target.output;
       final result = await BackupWriter().write(
         source: _adapter,
-        output: target.output,
+        output: output,
+        syncKey: syncKey,
         isCancelled: isCancelled,
         onProgress: onProgress,
       );
 
+      if (encryption != null) await output.close();
       await target.finish();
       onProgress?.call(const BackupProgress(phase: BackupPhase.verifying));
       final verifyInput = await target.openForVerification();
-      final problems = BackupRestorer().verify(verifyInput);
+      final problems = await _withVerifiedInput(
+        verifyInput,
+        encryption,
+        BackupRestorer().verify,
+        isCancelled: isCancelled,
+      );
       if (problems.isNotEmpty) {
         await target.abort();
         return BackupCreateFailed(
@@ -189,10 +234,11 @@ class BackupService {
     }
   }
 
-  String _suggestedFileName(DateTime now) {
+  String _suggestedFileName(DateTime now, {required bool encrypted}) {
     String two(int v) => v.toString().padLeft(2, '0');
+    final extension = encrypted ? BackupEncryption.extension : 'zip';
     return 'relationship-manager-backup-${now.year}-${two(now.month)}-${two(now.day)}-'
-        '${two(now.hour)}${two(now.minute)}.zip';
+        '${two(now.hour)}${two(now.minute)}.$extension';
   }
 
   // ---------------- Restore ----------------
@@ -216,10 +262,8 @@ class BackupService {
   /// before applying) - reusing one partially-read stream for the second
   /// read corrupted it (see the final report for how this was caught).
   Future<PickedBackupFile?> pickBackupFile() async {
-    final file = await fp.FilePicker.pickFile(
-      type: fp.FileType.custom,
-      allowedExtensions: ['zip'],
-    );
+    // Platform pickers may not know the MIME type for .conbackup.
+    final file = await fp.FilePicker.pickFile();
     if (file == null) return null;
     if (kIsWeb) {
       final bytes = await file.readAsBytes();
@@ -250,8 +294,14 @@ class BackupService {
   /// Parses and validates [picked] far enough to show the user what it
   /// contains, without writing anything. Throws a [BackupRestoreException]
   /// subtype if the archive is unreadable/unsupported/corrupt.
-  BackupPreview previewRestore(PickedBackupFile picked) =>
-      BackupRestorer().preview(picked.open());
+  BackupPreview previewRestore(PickedBackupFile picked) {
+    final input = picked.open();
+    try {
+      return BackupRestorer().preview(picked._encryption?.wrapInput(input) ?? input);
+    } finally {
+      input.closeSync();
+    }
+  }
 
   /// Merges [picked]'s contents into local storage - see
   /// BackupDataSink.applyEntityRestore's doc comment for the atomicity and
@@ -261,8 +311,34 @@ class BackupService {
     BackupProgressCallback? onProgress,
     BackupCancelCheck? isCancelled,
   }) {
-    return BackupRestorer()
-        .apply(picked.open(), _adapter, onProgress: onProgress, isCancelled: isCancelled);
+    if (picked._encryption != null) {
+      onProgress?.call(const BackupProgress(phase: BackupPhase.verifying));
+    }
+    return _withVerifiedInput(
+      picked.open(),
+      picked._encryption,
+      (input) => BackupRestorer().apply(input, _adapter,
+          importSyncKey: SyncKeyStore.importKey,
+          onProgress: onProgress,
+          isCancelled: isCancelled),
+      isCancelled: isCancelled,
+    );
+  }
+
+  Future<T> _withVerifiedInput<T>(
+    InputStream input,
+    BackupEncryption? encryption,
+    FutureOr<T> Function(InputStream) action, {
+    BackupCancelCheck? isCancelled,
+  }) async {
+    try {
+      if (encryption != null) {
+        await encryption.verify(input, isCancelled: isCancelled);
+      }
+      return await action(encryption?.wrapInput(input) ?? input);
+    } finally {
+      await input.close();
+    }
   }
 
   // ---------------- Status for the settings screen ----------------

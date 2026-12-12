@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../services/database_service.dart';
 import 'backup_exceptions.dart';
+import 'backup_password_dialog.dart';
 import 'backup_preview_text.dart';
 import 'backup_progress.dart';
 import 'backup_restore_result.dart';
@@ -36,6 +37,7 @@ String _restoreErrorMessage(AppLocalizations l10n, Object? error) => switch (err
   BackupTooLargeException() => l10n.backupRestoreSizeRecovery,
   BackupArchiveCorruptException() || BackupFormatException() =>
     l10n.backupRestoreInvalidRecovery,
+  BackupPasswordException() => l10n.backupPasswordFailed,
   _ => l10n.backupRestoreRecovery,
 };
 
@@ -63,8 +65,21 @@ class _RestoreScreenState extends State<RestoreScreen> {
 
   Future<void> _pickFile() async {
     try {
-      final picked = await _service.pickBackupFile();
-      if (picked == null) {
+      final file = await _service.pickBackupFile();
+      if (file == null) {
+        if (mounted) Navigator.of(context).maybePop();
+        return;
+      }
+      if (!mounted) {
+        await _service.clearPickedFileCache();
+        return;
+      }
+      final picked = file.requiresPassword
+          ? await showBackupPasswordDialog<PickedBackupFile>(
+              context, submit: file.unlock)
+          : file;
+      if (picked == null || !mounted) {
+        await _service.clearPickedFileCache();
         if (mounted) Navigator.of(context).maybePop();
         return;
       }
@@ -82,6 +97,13 @@ class _RestoreScreenState extends State<RestoreScreen> {
         _step = _Step.preview;
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _cancelRequested = true;
+    _picked = null;
+    super.dispose();
   }
 
   Future<void> _confirmAndStart() async {
@@ -197,6 +219,11 @@ class _RestoreScreenState extends State<RestoreScreen> {
           const SizedBox(height: 16),
           Text(l10n.backupRestorePreviewExplain,
               style: Theme.of(context).textTheme.bodySmall),
+          if (_preview!.includesSyncKey) ...[
+            const SizedBox(height: 8),
+            Text(l10n.backupRestoreIncludesSyncKey,
+                style: Theme.of(context).textTheme.bodySmall),
+          ],
           const Spacer(),
           Row(
             children: [
@@ -229,6 +256,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
       BackupPhase.restoringRecordings =>
         l10n.backupPhaseRestoringRecordings(current, total),
       BackupPhase.restoringData => l10n.backupPhaseRestoringData,
+      BackupPhase.verifying => l10n.backupVerifying,
       _ => l10n.backupRestoringTitle,
     };
     return Padding(
@@ -280,6 +308,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
     }
 
     final warnings = <String>[
+      if (result.syncKeyRestoreFailed) l10n.backupSyncKeyRestoreFailed,
       for (final r in result.recordings)
         if (r.outcome == RecordingOutcome.conflictKept)
           l10n.backupRecordingConflictWarning(r.id)

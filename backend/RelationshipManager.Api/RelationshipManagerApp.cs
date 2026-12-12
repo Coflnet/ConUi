@@ -187,6 +187,7 @@ public static class RelationshipManagerApp
 
         builder.Services.AddSingleton<AuthService>();
         builder.Services.AddSingleton<SyncService>();
+        builder.Services.AddSingleton<SyncKeyService>();
         builder.Services.AddSingleton<PackedSyncService>();
         builder.Services.AddSingleton<SharingService>();
         builder.Services.AddSingleton<SharingFiles>();
