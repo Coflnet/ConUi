@@ -10,6 +10,52 @@ import 'package:relationship_manager/l10n/gen/app_localizations.dart';
 import 'package:relationship_manager/screens/map/location_picker_screen.dart';
 
 void main() {
+  final tile = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  );
+
+  testWidgets('map follows system brightness without moving or filtering the pin',
+      (tester) async {
+    final platform = tester.binding.platformDispatcher;
+    addTearDown(platform.clearPlatformBrightnessTestValue);
+    platform.platformBrightnessTestValue = Brightness.light;
+    await http.runWithClient(() async {
+      await tester.pumpWidget(MaterialApp(
+        darkTheme: ThemeData.dark(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const LocationPickerScreen(initialPosition: LatLng(50, 10)),
+      ));
+      final map = tester.widget<FlutterMap>(find.byType(FlutterMap));
+      map.mapController!.move(const LatLng(51, 11), 14);
+      await tester.pumpAndSettle();
+      final filters = find.descendant(
+          of: find.byType(TileLayer), matching: find.byType(ColorFiltered));
+      expect(filters, findsNothing);
+
+      platform.platformBrightnessTestValue = Brightness.dark;
+      await tester.pumpAndSettle();
+      expect(filters, findsWidgets);
+      for (final overlay in [
+        find.byIcon(Icons.location_pin),
+        find.text('© OpenStreetMap contributors'),
+      ]) {
+        expect(overlay, findsOneWidget);
+        expect(find.ancestor(of: overlay, matching: find.byType(ColorFiltered)),
+            findsNothing);
+      }
+
+      platform.platformBrightnessTestValue = Brightness.light;
+      await tester.pumpAndSettle();
+      expect(filters, findsNothing);
+      expect(map.mapController!.camera.center, const LatLng(51, 11));
+      expect(map.mapController!.camera.zoom, 14);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, () => MockClient((request) async => request.url.host == 'tile.openstreetmap.org'
+        ? http.Response.bytes(tile, 200)
+        : http.Response('{"features":[]}', 200)));
+  });
+
   for (final language in ['en', 'de']) {
     testWidgets('$language failed tiles retry without losing the selected pin',
         (tester) async {
@@ -84,12 +130,7 @@ void main() {
           return http.Response('Map unavailable', 400);
         }
         recoveredUrls.add(request.url);
-        return http.Response.bytes(
-          base64Decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-          ),
-          200,
-        );
+        return http.Response.bytes(tile, 200);
       }));
     });
   }

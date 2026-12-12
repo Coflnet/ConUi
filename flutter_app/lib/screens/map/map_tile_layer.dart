@@ -33,12 +33,17 @@ class _StoryMapTileLayerState extends State<StoryMapTileLayer> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
     final tileLayerKey = _tileLayerKey;
     return Stack(
       children: [
+        // Cover the map's light placeholder grid while tiles load or retry.
+        if (dark) Positioned.fill(child: ColoredBox(color: theme.colorScheme.surface)),
         if (_tileLayerKey != null)
           TileLayer(
             key: _tileLayerKey,
+            tileBuilder: dark ? darkModeTileBuilder : null,
             // Widget tests have no path_provider or native tile cache.
             tileProvider: kDebugMode && !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')
                 ? NetworkTileProvider(cachingProvider: const DisabledMapCachingProvider())
@@ -62,7 +67,7 @@ class _StoryMapTileLayerState extends State<StoryMapTileLayer> {
             left: 8,
             right: 8,
             child: Material(
-              color: Theme.of(context).colorScheme.errorContainer,
+              color: theme.colorScheme.errorContainer,
               borderRadius: BorderRadius.circular(8),
               child: Padding(
                 padding: const EdgeInsets.all(8),
@@ -99,11 +104,11 @@ class _StoryMapTileLayerState extends State<StoryMapTileLayer> {
         Align(
           alignment: Alignment.bottomRight,
           child: Container(
-            color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.8),
+            color: theme.colorScheme.surface.withValues(alpha: 0.8),
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
             child: Text(
               '© OpenStreetMap contributors',
-              style: Theme.of(context).textTheme.labelSmall,
+              style: theme.textTheme.labelSmall,
             ),
           ),
         ),
