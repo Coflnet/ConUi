@@ -202,12 +202,15 @@ class _EventsScreenState extends State<EventsScreen> {
               });
             },
           ),
-          Text(
-            DateFormat.yMMMM(Localizations.localeOf(context).toString())
-                .format(_selectedMonth),
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
+          Expanded(
+            child: Text(
+              DateFormat.yMMMM(Localizations.localeOf(context).toString())
+                  .format(_selectedMonth),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
           ),
           IconButton(
             tooltip: AppLocalizations.of(context).eventsNextMonth,

@@ -216,18 +216,13 @@ class BackupService {
   /// before applying) - reusing one partially-read stream for the second
   /// read corrupted it (see the final report for how this was caught).
   Future<PickedBackupFile?> pickBackupFile() async {
-    final result = await fp.FilePicker.platform.pickFiles(
+    final file = await fp.FilePicker.pickFile(
       type: fp.FileType.custom,
       allowedExtensions: ['zip'],
-      withData: kIsWeb,
     );
-    if (result == null || result.files.isEmpty) return null;
-    final file = result.files.single;
+    if (file == null) return null;
     if (kIsWeb) {
-      final bytes = file.bytes;
-      if (bytes == null) {
-        throw StateError('The picked file had no data available.');
-      }
+      final bytes = await file.readAsBytes();
       return PickedBackupFile(() => InputMemoryStream(bytes));
     }
     final path = file.path;
@@ -246,7 +241,7 @@ class BackupService {
   /// temp file - so this swallows rather than propagates.
   Future<void> clearPickedFileCache() async {
     try {
-      await fp.FilePicker.platform.clearTemporaryFiles();
+      await fp.FilePicker.clearTemporaryFiles();
     } catch (_) {
       // Best-effort - see doc comment above.
     }

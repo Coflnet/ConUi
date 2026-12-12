@@ -221,7 +221,7 @@ public class CassandraPemTlsTests
         if (accepted)
             await stream.AuthenticateAsClientAsync(options, deadline.Token);
         else
-            Assert.ThrowsAsync<AuthenticationException>(() => stream.AuthenticateAsClientAsync(options, deadline.Token));
+            await Assert.ThrowsAsync<AuthenticationException>(() => stream.AuthenticateAsClientAsync(options, deadline.Token));
         await serverTask;
     }
 

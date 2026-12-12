@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
 import '../services/encryption_service.dart';
-import '../services/database_service.dart';
 import '../models/models.dart';
 
 /// Widget for displaying images from encrypted storage
@@ -89,7 +88,7 @@ class _EncryptedImageViewerState extends State<EncryptedImageViewer> {
   @override
   void dispose() {
     // Clean up temp file
-    _decryptedFile?.delete().catchError((_) {});
+    _decryptedFile?.delete().ignore();
     super.dispose();
   }
 
@@ -199,7 +198,7 @@ class _FullScreenImageViewerState extends State<FullScreenImageViewer> {
 
   @override
   void dispose() {
-    _decryptedFile?.delete().catchError((_) {});
+    _decryptedFile?.delete().ignore();
     super.dispose();
   }
 
@@ -360,7 +359,7 @@ class _EncryptedAudioPlayerState extends State<EncryptedAudioPlayer> {
   @override
   void dispose() {
     _audioPlayer.dispose();
-    _decryptedFile?.delete().catchError((_) {});
+    _decryptedFile?.delete().ignore();
     super.dispose();
   }
 

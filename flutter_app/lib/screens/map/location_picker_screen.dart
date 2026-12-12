@@ -95,7 +95,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                       }
                     },
                     onPositionChanged: (position, hasGesture) {
-                      setState(() => _position = position.center ?? _position);
+                      setState(() => _position = position.center);
                     },
                   ),
                   children: const [StoryMapTileLayer()],

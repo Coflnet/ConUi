@@ -1,9 +1,7 @@
-version: '3.8'
-
 services:
   # ScyllaDB for sync metadata storage
   scylladb:
-    image: scylladb/scylla:5.4
+    image: scylladb/scylla:2026.4.1@sha256:2357101250d9192826ed0dd0b97808e20264bd85074481dd5f8e617ee2a1638a
     container_name: relationship-scylla
     ports:
       - "9042:9042"
@@ -11,7 +9,7 @@ services:
     environment:
       - SCYLLA_SEEDS=scylladb
     volumes:
-      - scylla_data:/var/lib/scylla
+      - scylla_2026_data:/var/lib/scylla
     command: --smp 1 --memory 512M --overprovisioned 1 --api-address 0.0.0.0
     healthcheck:
       test: ["CMD-SHELL", "cqlsh -e 'describe cluster'"]
@@ -92,7 +90,7 @@ services:
         condition: service_completed_successfully
 
 volumes:
-  scylla_data:
+  scylla_2026_data:
   minio_data:
 
 networks:

@@ -72,7 +72,9 @@ void main() {
                   : AddEventScreen(recorderController: recorder)),
         ),
       ));
-      for (var frame = 0; frame < 2; frame++) {
+      // SQLite lookups need real I/O turns while the loading bar animates.
+      for (var frame = 0; frame < 80; frame++) {
+        if (frame >= 2 && find.byType(LinearProgressIndicator).evaluate().isEmpty) break;
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }

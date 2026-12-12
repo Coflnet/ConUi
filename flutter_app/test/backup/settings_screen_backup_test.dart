@@ -76,12 +76,13 @@ Widget _wrap({
 /// event_detail_screen_test.dart does for its single FutureBuilder query,
 /// just repeated enough times to drain a chain of several real-async gaps
 /// rather than just one.
-Future<void> _settle(WidgetTester tester, {int rounds = 40, bool Function()? until}) async {
-  for (var i = 0; i < rounds; i++) {
-    if (until != null && until()) return;
+Future<void> _showBackupSettings(WidgetTester tester) async {
+  for (var i = 0; i < 40; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump();
   }
+  await tester.ensureVisible(find.text('Create backup'));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -141,7 +142,7 @@ void main() {
 
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await _settle(tester);
+    await _showBackupSettings(tester);
 
     expect(find.byType(Scaffold), findsWidgets);
     expect(find.byType(AppBar), findsOneWidget);
@@ -154,7 +155,7 @@ void main() {
     await tester.runAsync(db.initialize);
     final backupService = _DelayedBackupStatus(db);
     await tester.pumpWidget(_wrap(db: db, backupService: backupService));
-    await _settle(tester);
+    await _showBackupSettings(tester);
 
     final restoreTile = tester.widget<ListTile>(
         find.widgetWithText(ListTile, 'Restore from backup'));
@@ -189,7 +190,7 @@ void main() {
     );
 
     await tester.pumpWidget(_wrap(db: db, backupService: backupService));
-    await _settle(tester);
+    await _showBackupSettings(tester);
 
     expect(find.text('Create backup'), findsOneWidget);
     expect(find.text('Restore from backup'), findsOneWidget);
@@ -215,7 +216,7 @@ void main() {
     );
 
     await tester.pumpWidget(_wrap(db: db, backupService: backupService));
-    await _settle(tester);
+    await _showBackupSettings(tester);
 
     expect(find.text('No backup has been made yet'), findsOneWidget);
   });
@@ -255,7 +256,7 @@ void main() {
     });
 
     await tester.pumpWidget(_wrap(db: db, backupService: backupService));
-    await _settle(tester);
+    await _showBackupSettings(tester);
 
     expect(find.textContaining('Last backup:'), findsOneWidget);
     expect(find.text('1 recording was made since your last backup'), findsOneWidget);
@@ -282,7 +283,7 @@ void main() {
     );
 
     await tester.pumpWidget(_wrap(db: db, backupService: backupService));
-    await _settle(tester);
+    await _showBackupSettings(tester);
 
     expect(find.text('Recordings on this device'), findsOneWidget);
     // 44-byte WAV header + 1000 bytes of PCM = 1044 bytes -> "1 KB" per

@@ -15,15 +15,10 @@ class StoryPhotoService {
   StoryPhotoService(this.databaseService);
 
   Future<List<AttachedFile>> pickPhotos(String eventId) async {
-    final selection = await FilePicker.platform.pickFiles(
-      type: FileType.image,
-      allowMultiple: true,
-      withData: true,
-    );
+    final selection = await FilePicker.pickFiles(type: FileType.image);
     final photos = <AttachedFile>[];
-    for (final file in selection?.files ?? <PlatformFile>[]) {
-      final bytes = file.bytes;
-      if (bytes == null) throw StateError('Photo bytes unavailable');
+    for (final file in selection) {
+      final bytes = await file.readAsBytes();
       photos.add(await importPhoto(eventId, file.name, bytes));
     }
     return photos;

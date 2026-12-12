@@ -106,17 +106,17 @@ public sealed class CassandraTrainingSampleStoreTests
     }
 
     [Test]
-    public void FailedChunkUpload_CleansOwnChunks_WhileUncertainCommittedPublicationPreservesAudio()
+    public async Task FailedChunkUpload_CleansOwnChunks_WhileUncertainCommittedPublicationPreservesAudio()
     {
         var sample = Sample(300000);
         var failed = Store(statement => statement.QueryString.StartsWith("INSERT INTO training_sample_audio") && (int)statement.QueryValues[1] == 1
             ? throw new IOException("Synthetic write failure") : Empty());
-        Assert.ThrowsAsync<IOException>(() => failed.Store.PublishAsync(sample, new byte[300000]));
+        await Assert.ThrowsAsync<IOException>(() => failed.Store.PublishAsync(sample, new byte[300000]));
         Assert.That(failed.Queries.Any(q => q.QueryString.StartsWith("INSERT INTO training_samples")), Is.False);
         Assert.That(failed.Queries.Count(q => q.QueryString.StartsWith("DELETE FROM training_sample_audio")), Is.EqualTo(1));
         var ambiguous = Store(statement => statement.QueryString.StartsWith("INSERT INTO training_samples") || statement.QueryString.StartsWith("SELECT metadata, audio_id")
             ? throw new IOException("Synthetic timeout with unknown commit state") : Empty());
-        Assert.ThrowsAsync<IOException>(() => ambiguous.Store.PublishAsync(sample, [1]));
+        await Assert.ThrowsAsync<IOException>(() => ambiguous.Store.PublishAsync(sample, [1]));
         Assert.That(ambiguous.Queries.Any(q => q.QueryString.StartsWith("DELETE")), Is.False, "An unavailable status read must not erase audio that may already be published.");
     }
 

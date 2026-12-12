@@ -68,8 +68,6 @@ public class S3Service : IS3Service
         var usePathStyle = config.GetValue("S3:USE_PATH_STYLE", true);
         _client = new Lazy<AmazonS3Client>(() =>
         {
-            // SDK v3 otherwise falls back to SigV2 for us-east-1 presigned URLs.
-            Amazon.AWSConfigsS3.UseSignatureVersion4 = true;
             var s3Config = new AmazonS3Config
             {
                 ServiceURL = endpoint,

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart' show AudioPlayer;
+import 'package:audioplayers_platform_interface/audioplayers_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +9,14 @@ import 'package:relationship_manager/l10n/gen/app_localizations.dart';
 import 'package:relationship_manager/models/models.dart';
 import 'package:relationship_manager/services/recording_file_store.dart';
 import 'package:relationship_manager/widgets/recording_player.dart';
+
+class _GlobalAudio extends Fake implements GlobalAudioplayersPlatformInterface {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Stream<GlobalAudioEvent> getGlobalEventStream() => const Stream.empty();
+}
 
 class _Store implements RecordingFileStore {
   final Completer<PlaybackSource> source = Completer<PlaybackSource>();
@@ -29,6 +39,8 @@ void main() {
   Completer<void>? pendingDispose;
 
   setUp(() {
+    // Each widget test has its own fake clock for plugin initialization.
+    GlobalAudioplayersPlatformInterface.instance = _GlobalAudio();
     calls = [];
     sinks.clear();
     failingMethod = null;
@@ -97,16 +109,22 @@ void main() {
       await loadPlayer(tester, _Store());
       if (operation == 'pause') {
         await tester.tap(find.byIcon(Icons.play_circle_filled));
-        await tester.pumpAndSettle();
+        // The frame position updater runs continuously during playback.
+        await tester.pump();
+        await tester.pump();
       }
       failingMethod = operation;
       if (operation == 'seek') {
         tester.widget<Slider>(find.byType(Slider)).onChanged!(5000);
+        // The plugin waits for the seek event even if the command fails.
+        await tester.pump();
+        await tester.pump(AudioPlayer.seekingTimeout);
       } else {
         await tester.tap(find.byType(IconButton));
       }
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(calls, contains('stop'));
       final context = tester.element(find.byType(RecordingPlayer));
       expect(
           find.text(AppLocalizations.of(context).recordingPlayerFailedToLoad),

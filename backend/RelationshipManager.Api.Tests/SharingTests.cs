@@ -37,13 +37,13 @@ public class SharingTests
         var invite = Guid.NewGuid();
         var story = Guid.NewGuid();
         await service.Invite(_owner, new(invite, "view", "VERIFIED@example.com", Key, null));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Request(invite, recipient, null, null, new(Key, false)))!.Slug,
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Request(invite, recipient, null, null, new(Key, false))))!.Slug,
             Is.EqualTo("verified_email_required"));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Request(invite, recipient, "wrong@example.com", null, new(Key, false)))!.Slug,
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Request(invite, recipient, "wrong@example.com", null, new(Key, false))))!.Slug,
             Is.EqualTo("share_email_mismatch"));
         await service.Request(invite, recipient, "verified@example.com", null, new(Key, false));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Approve(recipient, invite))!.Status, Is.EqualTo(404));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner, Story(story, new() { [invite] = Key })))!.Status,
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Approve(recipient, invite)))!.Status, Is.EqualTo(404));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner, Story(story, new() { [invite] = Key }))))!.Status,
             Is.EqualTo(403));
         await service.Approve(_owner, invite);
         await service.Write(_owner, _owner, Story(story, new() { [invite] = Key }));
@@ -63,18 +63,18 @@ public class SharingTests
         var reverse = forward.ReturnId!.Value;
         await service.Request(invite, b, "b@example.com", "B", new(Key, false, ReturnAccountKey: "key-for-B", ShareBack: shareBack));
         var bStory = Story(Guid.NewGuid(), new() { [reverse] = Key });
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(b, b, bStory))!.Status, Is.EqualTo(403));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(b, b, bStory)))!.Status, Is.EqualTo(403));
         await service.Approve(_owner, invite);
         await service.Approve(_owner, invite);
         var aStory = Story(Guid.NewGuid(), new() { [invite] = Key });
         await service.Write(_owner, _owner, aStory);
         Assert.That(await service.Record(b, _owner, aStory.Id), Is.Not.Null);
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Permission(_owner, invite, "contribute"))!.Status, Is.EqualTo(403));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Permission(_owner, invite, "contribute")))!.Status, Is.EqualTo(403));
         if (!shareBack)
         {
             Assert.That((await store.GetState(b)).Grants, Is.Empty);
-            Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(b, b, bStory))!.Status, Is.EqualTo(403));
-            Assert.That(Assert.ThrowsAsync<SharingException>(() => service.ShareBack(Guid.NewGuid(), _owner, invite))!.Status, Is.EqualTo(403));
+            Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(b, b, bStory)))!.Status, Is.EqualTo(403));
+            Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.ShareBack(Guid.NewGuid(), _owner, invite)))!.Status, Is.EqualTo(403));
             await service.ShareBack(b, _owner, invite);
         }
         var state = await store.GetState(b);
@@ -94,12 +94,12 @@ public class SharingTests
         var visible = JsonSerializer.SerializeToElement(await service.Record(_owner, b, bStory.Id));
         Assert.That(visible.GetProperty("Header").GetProperty("Author").GetGuid(), Is.EqualTo(b));
         Assert.That(visible.GetProperty("Header").GetProperty("Permission").GetString(), Is.EqualTo("view"));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, b,
-            bStory with { BaseRevision = 1, AuthorEnvelope = null, Wraps = null }))!.Status, Is.EqualTo(403));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, b,
+            bStory with { BaseRevision = 1, AuthorEnvelope = null, Wraps = null })))!.Status, Is.EqualTo(403));
         await service.Revoke(b, b, reverse);
         await service.Approve(_owner, invite);
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Record(_owner, b, bStory.Id))!.Status, Is.EqualTo(404));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => files.Get(_owner, b, bStory.Id, upload, file, 0))!.Status, Is.EqualTo(404));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Record(_owner, b, bStory.Id)))!.Status, Is.EqualTo(404));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => files.Get(_owner, b, bStory.Id, upload, file, 0)))!.Status, Is.EqualTo(404));
         Assert.That(await service.Record(b, _owner, aStory.Id), Is.Not.Null);
     }
 
@@ -120,13 +120,13 @@ public class SharingTests
             new(perspective, "perspective", original, first, 0, 1, Ciphertext, Key, new() { [first] = Key }));
         Assert.That(await service.Records(_owner), Has.Count.EqualTo(3));
         Assert.That(await service.Records(reader), Has.Count.EqualTo(2));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Record(reader, _owner, perspective))!.Status, Is.EqualTo(404));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Record(reader, _owner, perspective)))!.Status, Is.EqualTo(404));
         await service.Revoke(_owner, _owner, first);
         Assert.That(await service.Records(contributor), Has.Count.EqualTo(1));
         Assert.That(await service.Records(reader), Has.Count.EqualTo(2));
         Assert.That(await service.Records(_owner), Has.Count.EqualTo(3));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner,
-            Story(original, new() { [second] = Key }) with { BaseRevision = 1 }))!.Slug, Is.EqualTo("share_rotation_required"));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner,
+            Story(original, new() { [second] = Key }) with { BaseRevision = 1 })))!.Slug, Is.EqualTo("share_rotation_required"));
         Assert.That(await service.Write(_owner, _owner,
             Story(original, new() { [second] = Key }) with { BaseRevision = 1, KeyVersion = 2 }), Is.EqualTo(2));
         Assert.That(await service.Record(reader, _owner, comment), Is.Not.Null);
@@ -144,10 +144,10 @@ public class SharingTests
         var initial = Story(id, new() { [edit] = Key, [view] = Key });
         await service.Write(_owner, _owner, initial);
         var change = initial with { BaseRevision = 1, Wraps = null, AuthorEnvelope = null };
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(viewer, _owner, change))!.Status, Is.EqualTo(403));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(editor, _owner, change))!.Status, Is.EqualTo(403));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(viewer, _owner, change)))!.Status, Is.EqualTo(403));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(editor, _owner, change)))!.Status, Is.EqualTo(403));
         await service.Write(_owner, _owner, change);
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner, change))!.Slug,
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner, change)))!.Slug,
             Is.EqualTo("share_revision_conflict"));
     }
 
@@ -185,18 +185,18 @@ public class SharingTests
         var file = Guid.NewGuid();
         var upload = Guid.NewGuid();
         var ciphertext = new byte[60];
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => files.Put(_owner, story, upload, file, 0,
-            ciphertext.Length, new MemoryStream(ciphertext)))!.Status, Is.EqualTo(403));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => files.Put(_owner, story, upload, file, 0,
+            ciphertext.Length, new MemoryStream(ciphertext))))!.Status, Is.EqualTo(403));
         await files.Reserve(_owner, new(story, file, upload, ciphertext.Length - 28));
         await files.Put(_owner, story, upload, file, 0, ciphertext.Length, new MemoryStream(ciphertext));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => files.Get(recipient, _owner, story, upload, file, 0))!.Status,
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => files.Get(recipient, _owner, story, upload, file, 0)))!.Status,
             Is.EqualTo(404));
         await service.Write(_owner, _owner, Story(story, new() { [grant] = Key }) with
         { Files = new() { [file] = new(upload, 1, ciphertext.Length - 28) } });
         using var downloaded = await files.Get(recipient, _owner, story, upload, file, 0);
         Assert.That(downloaded.Length, Is.EqualTo(ciphertext.Length));
         await service.Revoke(_owner, _owner, grant);
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => files.Get(recipient, _owner, story, upload, file, 0))!.Status,
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => files.Get(recipient, _owner, story, upload, file, 0)))!.Status,
             Is.EqualTo(404));
     }
 
@@ -221,7 +221,7 @@ public class SharingTests
         await service.Write(_owner, _owner, story with { Files = new() { [file] = new(upload, 1, 12, true, "encrypted-file-description") } });
         var header = JsonSerializer.SerializeToElement(await service.Record(selectiveReader, _owner, story.Id)).GetProperty("Header");
         Assert.That(header.GetProperty("Files").EnumerateObject().Count(), Is.Zero);
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => files.Get(selectiveReader, _owner, story.Id, upload, file, 0))!.Status, Is.EqualTo(404));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => files.Get(selectiveReader, _owner, story.Id, upload, file, 0)))!.Status, Is.EqualTo(404));
         using var audio = await files.Get(collectionReader, _owner, story.Id, upload, file, 0);
         Assert.That(audio.Length, Is.EqualTo(40));
     }
@@ -237,13 +237,13 @@ public class SharingTests
         var rotation = Guid.NewGuid();
         var proof = new string('a', 64);
         await service.StartRotation(_owner, grant, new(rotation, Key, proof));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Request(rotation, recipient,
-            $"{recipient:N}@example.com", null, new(Key, false, new string('b', 64))))!.Status, Is.EqualTo(403));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Request(rotation, recipient,
+            $"{recipient:N}@example.com", null, new(Key, false, new string('b', 64)))))!.Status, Is.EqualTo(403));
         await service.Request(rotation, recipient, $"{recipient:N}@example.com", null, new(Key, false, proof));
         await service.CompleteRotation(_owner, grant, new(rotation, new() { [story] = Key }));
         Assert.That(await service.Records(recipient), Has.Count.EqualTo(1));
-        Assert.That(Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner,
-            Story(story, new()) with { BaseRevision = 1, Wraps = null, AuthorEnvelope = null }))!.Slug,
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.Write(_owner, _owner,
+            Story(story, new()) with { BaseRevision = 1, Wraps = null, AuthorEnvelope = null })))!.Slug,
             Is.EqualTo("share_rotation_required"));
         await service.Write(_owner, _owner, Story(story, new() { [grant] = Key }) with { BaseRevision = 1, KeyVersion = 2 });
         Assert.That(await service.Records(recipient), Has.Count.EqualTo(1));

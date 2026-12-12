@@ -8,36 +8,28 @@
 // allowed to block finishing/closing a restore (see restore_screen.dart's
 // `finally`/close handlers, which call this without awaiting a result the
 // user could act on).
-//
-// Swaps in a fake FilePicker platform implementation (the documented way to
-// test a federated plugin - see FilePicker's own doc comment: "Platform
-// implementations should extend this class") rather than mocking a
-// MethodChannel: which concrete FilePicker implementation `.platform`
-// resolves to for "this test's host platform" isn't something this test
-// should have to know or depend on.
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:relationship_manager/backup/backup_service.dart';
 
 import '../support/test_database.dart';
 
-class _FakeFilePicker extends FilePicker {
+class _FakeFilePicker extends FilePickerPlatform {
   int clearTemporaryFilesCalls = 0;
   Object? throwOnClear;
 
   @override
-  Future<bool?> clearTemporaryFiles() async {
+  Future<void> clearTemporaryFiles() async {
     clearTemporaryFilesCalls++;
     final error = throwOnClear;
     if (error != null) throw error;
-    return true;
   }
 }
 
 void main() {
   test('clearPickedFileCache() asks file_picker to clear its temporary files', () async {
     final fake = _FakeFilePicker();
-    FilePicker.platform = fake;
+    FilePickerPlatform.instance = fake;
 
     final service = BackupService(databaseService: createTestDatabaseService());
     await service.clearPickedFileCache();
@@ -49,7 +41,7 @@ void main() {
       'clearPickedFileCache() does not throw when file_picker fails to clear - '
       'best-effort cleanup must never block finishing a restore', () async {
     final fake = _FakeFilePicker()..throwOnClear = Exception('boom');
-    FilePicker.platform = fake;
+    FilePickerPlatform.instance = fake;
 
     final service = BackupService(databaseService: createTestDatabaseService());
 

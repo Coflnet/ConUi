@@ -85,7 +85,7 @@ public class PackedSyncServiceTests
         await using var stream = await _service.DownloadTicketAsync(new Uri(url).Segments.Last());
         Assert.That(await new StreamReader(stream!).ReadToEndAsync(), Is.EqualTo(b.Data));
         Assert.That(await _service.DownloadTicketAsync("bad-ticket"), Is.Null);
-        Assert.ThrowsAsync<KeyNotFoundException>(() => _service.DownloadAsync(Guid.NewGuid(), Request(a)));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.DownloadAsync(Guid.NewGuid(), Request(a)));
         Assert.That(_storage.Downloads, Is.Zero, "A missing owned record must not read another owner's storage.");
     }
 
@@ -119,7 +119,7 @@ public class PackedSyncServiceTests
     [TestCase("count")]
     [TestCase("size")]
     [TestCase("cumulative")]
-    public void InvalidManifestNeverWritesEvenWhenFirstEntryIsValid(string failure)
+    public async Task InvalidManifestNeverWritesEvenWhenFirstEntryIsValid(string failure)
     {
         var a = Entry("alice");
         var b = Entry("berlin");
@@ -139,20 +139,20 @@ public class PackedSyncServiceTests
                 break;
             case "size": b.Data = "con:v1:" + Convert.ToBase64String(new byte[PackedSyncService.MaxPayloadBytes]); break;
         }
-        Assert.ThrowsAsync<ArgumentException>(() => _service.UploadAsync(_owner, new() { Entries = entries }));
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.UploadAsync(_owner, new() { Entries = entries }));
         Assert.That(_storage.Objects, Is.Empty);
         Assert.That(_store.GetUserObjectsAsync(_owner).Result, Is.Empty);
     }
 
     [Test]
-    public void UploadsNeedExplicitFlagAndCanonicalOrigin()
+    public async Task UploadsNeedExplicitFlagAndCanonicalOrigin()
     {
         foreach (var (key, value) in new[] { ("Sync:PackingEnabled", "false"), ("jwt:issuer", "issuer-without-origin") })
         {
             SetUp();
             _configuration[key] = value;
             Assert.That(_service.Capabilities.CanUploadPacks, Is.False);
-            Assert.ThrowsAsync<InvalidOperationException>(() => _service.UploadAsync(_owner, new() { Entries = [Entry("alice")] }));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UploadAsync(_owner, new() { Entries = [Entry("alice")] }));
             Assert.That(_storage.Objects, Is.Empty);
         }
     }
@@ -193,14 +193,14 @@ public class PackedSyncServiceTests
         await _service.UploadAsync(_owner, new() { Entries = [a, b] });
         var key = _storage.Objects.Keys.Single();
         _storage.Objects[key] = _storage.Objects[key][..^1];
-        Assert.ThrowsAsync<InvalidDataException>(() => _service.DownloadAsync(_owner, Request(a, b)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => _service.DownloadAsync(_owner, Request(a, b)));
     }
 
     [Test]
     public async Task StorageFailureDoesNotPublishLogicalObjects()
     {
         _storage.FailUpload = true;
-        Assert.ThrowsAsync<S3UnavailableException>(() => _service.UploadAsync(_owner, new() { Entries = [Entry("alice")] }));
+        await Assert.ThrowsAsync<S3UnavailableException>(() => _service.UploadAsync(_owner, new() { Entries = [Entry("alice")] }));
         Assert.That(await _store.GetUserObjectsAsync(_owner), Is.Empty);
     }
 
@@ -221,7 +221,7 @@ public class PackedSyncServiceTests
         _sync = new(_store, _storage, NullLogger<SyncService>.Instance, _configuration);
         _service = new(_sync, _storage, _configuration);
         var request = new PackedUploadRequest { Entries = [Entry("alice"), Entry("berlin")] };
-        Assert.ThrowsAsync<InvalidOperationException>(() => _service.UploadAsync(_owner, request));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UploadAsync(_owner, request));
         Assert.That((await _store.GetUserObjectsAsync(_owner)).Select(e => e.BlobId), Is.EqualTo(new[] { "alice" }));
         await _service.UploadAsync(_owner, request);
         Assert.That(await _store.GetUserObjectsAsync(_owner), Has.Count.EqualTo(2));

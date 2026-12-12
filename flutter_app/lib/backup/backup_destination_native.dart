@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:file_picker/file_picker.dart' as fp;
+import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -12,20 +12,9 @@ BackupDestinationProvider createBackupDestinationProvider() =>
 
 bool get _isDesktop => Platform.isLinux || Platform.isMacOS || Platform.isWindows;
 
-/// Desktop (Linux/macOS/Windows): file_picker's `saveFile` is implemented on
-/// these three platforms - see its own doc comment ("For desktop
-/// platforms, this function opens a dialog...") - so only here can the
-/// user actually choose where the backup goes directly.
-///
-/// Android/iOS: file_picker's `saveFile` requires the WHOLE file as
-/// in-memory `bytes` on these platforms (checked against the currently
-/// installed version - see the final report), which defeats the point of
-/// streaming a multi-hundred-MB recording, so it isn't used here at all.
-/// Instead the backup is written to this app's own documents directory
-/// under `backups/`; [BackupSaveLocation.isPrivateAppStorage] tells the UI
-/// this isn't a real resting place yet, and offering the user a real one
-/// (system "Save to..."/"Share...") is [BackupExportOffer]'s job - see
-/// backup_export.dart and backup_create_screen.dart.
+/// Desktop users choose a path without creating or truncating the file.
+/// Mobile backups are staged in the app's documents directory and offered
+/// to the system save/share dialog by [BackupExportOffer] after verification.
 ///
 /// Either way, writing goes to `<final path>.tmp` first and is only
 /// renamed into place in [_NativeBackupWriteTarget.commit], after
@@ -38,14 +27,13 @@ class _NativeBackupDestinationProvider implements BackupDestinationProvider {
     final String finalPath;
     final bool isPrivateAppStorage;
     if (_isDesktop) {
-      final chosen = await fp.FilePicker.platform.saveFile(
-        dialogTitle: 'Save backup',
-        fileName: suggestedFileName,
-        type: fp.FileType.custom,
-        allowedExtensions: ['zip'],
+      final chosen = await getSaveLocation(
+        suggestedName: suggestedFileName,
+        acceptedTypeGroups: const [XTypeGroup(label: 'ZIP', extensions: ['zip'])],
       );
-      if (chosen == null) return null; // user cancelled the dialog
-      finalPath = chosen.toLowerCase().endsWith('.zip') ? chosen : '$chosen.zip';
+      if (chosen == null) return null;
+      final path = chosen.path;
+      finalPath = path.toLowerCase().endsWith('.zip') ? path : '$path.zip';
       isPrivateAppStorage = false;
     } else {
       final docs = await getApplicationDocumentsDirectory();

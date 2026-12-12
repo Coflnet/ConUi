@@ -77,8 +77,8 @@ class InteractionFeedback {
     try {
       await player.play(AssetSource('feedback/${cue.name}.wav'),
           volume: 0.18,
-          ctx: const AudioContext(
-            android: AudioContextAndroid(
+          ctx: AudioContext(
+            android: const AudioContextAndroid(
                 contentType: AndroidContentType.sonification,
                 usageType: AndroidUsageType.assistanceSonification,
                 audioFocus: AndroidAudioFocus.none),

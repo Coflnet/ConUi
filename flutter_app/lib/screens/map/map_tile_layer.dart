@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 
@@ -36,6 +39,10 @@ class _StoryMapTileLayerState extends State<StoryMapTileLayer> {
         if (_tileLayerKey != null)
           TileLayer(
             key: _tileLayerKey,
+            // Widget tests have no path_provider or native tile cache.
+            tileProvider: kDebugMode && !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')
+                ? NetworkTileProvider(cachingProvider: const DisabledMapCachingProvider())
+                : null,
             urlTemplate: _osmTileUrlTemplate,
             userAgentPackageName: _osmUserAgentPackageName,
             evictErrorTileStrategy: EvictErrorTileStrategy.dispose,

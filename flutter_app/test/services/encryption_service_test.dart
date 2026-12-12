@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
-import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:relationship_manager/services/encryption_service.dart';
 
@@ -158,16 +156,11 @@ void main() {
 
   test('legacy persisted strings and base64-wrapped bytes remain readable',
       () async {
-    // Exact former derivation and AES/SIC/PKCS7 encoding; only reads retain it.
-    final key = encrypt.Key(
-        Uint8List.fromList(sha256.convert(utf8.encode('password:salt')).bytes));
-    final iv = encrypt
-        .IV(Uint8List.fromList(md5.convert(utf8.encode('iv:salt')).bytes));
-    final legacy = encrypt.Encrypter(encrypt.AES(key));
-    final text = legacy.encrypt('Grüße aus Berlin', iv: iv).base64;
+    // Captured with encrypt 5.0.3 and the original password/salt derivation.
+    const text = 'VjLFGz5Hhk89Gu2VuBBCGbelmnBDxkDPHSSWMst0+3g=';
     expect(await service.decryptString(text), 'Grüße aus Berlin');
     final bytes = [0, 1, 127, 128, 255];
-    final encryptedBytes = legacy.encrypt(base64.encode(bytes), iv: iv).bytes;
+    final encryptedBytes = base64.decode('UAFAiJqI21JUZ5a98n04fQ==');
     expect(await service.decryptBytes(encryptedBytes), bytes);
     expect(await service.encryptString(await service.decryptString(text)),
         startsWith('con:v1:'));

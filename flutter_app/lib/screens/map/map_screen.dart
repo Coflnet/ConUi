@@ -268,8 +268,8 @@ class MapScreenState extends State<MapScreen> {
                     initialZoom: _zoom,
                     onTap: (tapPosition, point) => _startQuickAddAt(point),
                     onPositionChanged: (position, hasGesture) {
-                      _currentZoom = position.zoom ?? _currentZoom;
-                      _lastKnownCenter = position.center ?? _lastKnownCenter;
+                      _currentZoom = position.zoom;
+                      _lastKnownCenter = position.center;
                       if (hasGesture) {
                         _saveMapPosition();
                         setState(() {});

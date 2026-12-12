@@ -80,7 +80,10 @@ class RecordingPlayerState extends State<RecordingPlayer> {
   }
 
   void _showError(Object error) {
-    if (mounted) {
+    if (mounted && _error == null) {
+      // A failed pause or seek can leave playback and frame updates running
+      // after the controls have been replaced by the error message.
+      _disposePlayer();
       setState(() {
         _error = '$error';
         _loading = false;
@@ -122,7 +125,7 @@ class RecordingPlayerState extends State<RecordingPlayer> {
 
   @override
   void dispose() {
-    _disposePlayer();
+    if (_error == null) _disposePlayer();
     super.dispose();
   }
 

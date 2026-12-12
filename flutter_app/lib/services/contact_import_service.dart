@@ -39,14 +39,10 @@ class ContactImportService {
   }
 
   Future<List<Person>?> readFile() async {
-    final selection = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['vcf', 'vcard'],
-        withData: true);
-    if (selection == null) return null;
-    final bytes = selection.files.single.bytes;
-    if (bytes == null) throw const FormatException('Contact file unavailable');
-    return parseVCard(utf8.decode(bytes));
+    final file = await FilePicker.pickFile(
+        type: FileType.custom, allowedExtensions: ['vcf', 'vcard']);
+    if (file == null) return null;
+    return parseVCard(utf8.decode(await file.readAsBytes()));
   }
 
   static List<Person> parseVCard(String text) {

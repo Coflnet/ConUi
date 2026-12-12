@@ -48,7 +48,7 @@ public class S3ServiceTests
         var service = new S3Service(config, NullLogger<S3Service>.Instance);
         Assert.That(requests, Is.Empty, "Construction must not access storage");
         if (firstStatus != 200)
-            Assert.ThrowsAsync<S3UnavailableException>(() => service.GetUploadUrlAsync("synthetic", TimeSpan.FromMinutes(1)));
+            await Assert.ThrowsAsync<S3UnavailableException>(() => service.GetUploadUrlAsync("synthetic", TimeSpan.FromMinutes(1)));
         var url = await service.GetUploadUrlAsync("synthetic", TimeSpan.FromMinutes(1));
         await service.GetDownloadUrlAsync("synthetic", TimeSpan.FromMinutes(1));
         Assert.That(new Uri(url).AbsolutePath, Is.EqualTo("/con-stories/synthetic"));
@@ -120,9 +120,9 @@ public class S3ServiceTests
         }
         else if (mode == "missing")
             Assert.That(await service.DownloadRangeAsync("owner/.packs/v1/pack", 2, 3), Is.Null);
-        else Assert.ThrowsAsync<S3UnavailableException>(() => service.DownloadRangeAsync("owner/.packs/v1/pack", 2, 3));
+        else await Assert.ThrowsAsync<S3UnavailableException>(() => service.DownloadRangeAsync("owner/.packs/v1/pack", 2, 3));
         Assert.That(factory.ObjectRequests, Is.EqualTo(1));
-        Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.DownloadRangeAsync("key", long.MaxValue, 3));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.DownloadRangeAsync("key", long.MaxValue, 3));
         Assert.That(factory.ObjectRequests, Is.EqualTo(1));
     }
 
@@ -136,7 +136,7 @@ public class S3ServiceTests
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
-                if (request.RequestUri!.Query.Length > 0)
+                if (QueryHelpers.ParseQuery(request.RequestUri!.Query).ContainsKey("list-type"))
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent("""<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>con-stories</Name><KeyCount>0</KeyCount><MaxKeys>1</MaxKeys><IsTruncated>false</IsTruncated></ListBucketResult>""")

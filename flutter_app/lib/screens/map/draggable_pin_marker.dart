@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -8,7 +6,7 @@ import '../../l10n/gen/app_localizations.dart';
 
 /// A single map marker the user can drag to reposition.
 ///
-/// flutter_map 6 has no built-in draggable marker, so this converts each
+/// flutter_map has no built-in draggable marker, so this converts each
 /// pointer-drag delta (in on-screen logical pixels) into a lat/lng delta
 /// using the map's current camera transform - the same technique the
 /// package itself uses internally for panning - which keeps the drag
@@ -29,12 +27,8 @@ class DraggablePinMarker extends StatelessWidget {
 
   void _onPanUpdate(DragUpdateDetails details) {
     final camera = mapController.camera;
-    final screenPoint = camera.latLngToScreenPoint(position.value);
-    final movedPoint = math.Point<double>(
-      screenPoint.x + details.delta.dx,
-      screenPoint.y + details.delta.dy,
-    );
-    position.value = camera.pointToLatLng(movedPoint);
+    final offset = camera.latLngToScreenOffset(position.value);
+    position.value = camera.screenOffsetToLatLng(offset + details.delta);
   }
 
   @override

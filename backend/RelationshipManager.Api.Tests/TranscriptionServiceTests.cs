@@ -46,13 +46,13 @@ public class TranscriptionServiceTests
     }
 
     [Test]
-    public void UpstreamExceptionContext_IsNotLogged()
+    public async Task UpstreamExceptionContext_IsNotLogged()
     {
         const string prompt = "PRIVATE RECOGNIZED CONTEXT";
         var handler = new RecordingHttpMessageHandler((Func<HttpRequestMessage, HttpResponseMessage>)(_ => throw new HttpRequestException(prompt)));
         var logger = new ListLogger<TranscriptionService>();
         var service = new TranscriptionService(new FakeHttpClientFactory(handler), Config(new() { ["Transcription:BaseUrl"] = "http://whisper.local" }), logger);
-        Assert.ThrowsAsync<TranscriptionFailedException>(async () => await service.TranscribeAsync(Audio(), "audio/wav", "de", CancellationToken.None, prompt));
+        await Assert.ThrowsAsync<TranscriptionFailedException>(async () => await service.TranscribeAsync(Audio(), "audio/wav", "de", CancellationToken.None, prompt));
         Assert.That(string.Join("\n", logger.Messages), Does.Not.Contain(prompt));
     }
 
@@ -196,7 +196,7 @@ public class TranscriptionServiceTests
     }
 
     [Test]
-    public void NotConfigured_Throws_WhenBaseUrlBlank()
+    public async Task NotConfigured_Throws_WhenBaseUrlBlank()
     {
         var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
         var service = new TranscriptionService(new FakeHttpClientFactory(handler), Config(new()
@@ -205,13 +205,13 @@ public class TranscriptionServiceTests
         }), new ListLogger<TranscriptionService>());
 
         Assert.That(service.IsConfigured, Is.False);
-        Assert.ThrowsAsync<TranscriptionNotConfiguredException>(async () =>
+        await Assert.ThrowsAsync<TranscriptionNotConfiguredException>(async () =>
             await service.TranscribeAsync(Audio(), "audio/wav", null, CancellationToken.None));
     }
 
     [TestCase(null)]
     [TestCase("http://tab-api.tab")]
-    public void UpstreamErrorStatus_ThrowsTranscriptionFailedException_WithoutFallback(string? dialectBaseUrl)
+    public async Task UpstreamErrorStatus_ThrowsTranscriptionFailedException_WithoutFallback(string? dialectBaseUrl)
     {
         var requests = 0;
         var handler = new RecordingHttpMessageHandler(_ =>
@@ -225,13 +225,13 @@ public class TranscriptionServiceTests
             ["Transcription:DialectBaseUrl"] = dialectBaseUrl
         }), new ListLogger<TranscriptionService>());
 
-        Assert.ThrowsAsync<TranscriptionFailedException>(async () =>
+        await Assert.ThrowsAsync<TranscriptionFailedException>(async () =>
             await service.TranscribeAsync(Audio(), "audio/wav", "de", CancellationToken.None));
         Assert.That(requests, Is.EqualTo(1));
     }
 
     [Test]
-    public void UpstreamTimeout_ThrowsTranscriptionFailedException()
+    public async Task UpstreamTimeout_ThrowsTranscriptionFailedException()
     {
         // Simulates client.Timeout elapsing: HttpClient throws TaskCanceledException even though
         // the caller's own token (CancellationToken.None here) was never cancelled.
@@ -241,12 +241,12 @@ public class TranscriptionServiceTests
             ["Transcription:BaseUrl"] = "http://whisper.local"
         }), new ListLogger<TranscriptionService>());
 
-        Assert.ThrowsAsync<TranscriptionFailedException>(async () =>
+        await Assert.ThrowsAsync<TranscriptionFailedException>(async () =>
             await service.TranscribeAsync(Audio(), "audio/wav", null, CancellationToken.None));
     }
 
     [Test]
-    public void SegmentTooLarge_PropagatesUnwrapped_NotAsTranscriptionFailed()
+    public async Task SegmentTooLarge_PropagatesUnwrapped_NotAsTranscriptionFailed()
     {
         // Regression: TranscriptionService's broad catch used to swallow MaxLengthExceededException
         // (thrown by LimitedStream while HttpClient streams the body) and rewrap it as
@@ -264,7 +264,7 @@ public class TranscriptionServiceTests
 
         using var oversized = new LimitedStream(Audio("this is way more than four bytes"), maxBytes: 4);
 
-        Assert.ThrowsAsync<MaxLengthExceededException>(async () =>
+        await Assert.ThrowsAsync<MaxLengthExceededException>(async () =>
             await service.TranscribeAsync(oversized, "audio/wav", null, CancellationToken.None));
     }
 

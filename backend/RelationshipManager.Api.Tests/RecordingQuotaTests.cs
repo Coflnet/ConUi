@@ -142,7 +142,7 @@ public class RecordingQuotaTests
         Assert.That((await daytimeQuota.StatusAsync("ip", 300)).RemainingSeconds, Is.EqualTo(300));
         var replacement = await daytimeQuota.ReserveAsync("ip", 300, id, 0, [1], 300);
         await daytimeQuota.ReleaseAsync(first.Reservation!);
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await daytimeQuota.CompleteAsync(first.Reservation!));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await daytimeQuota.CompleteAsync(first.Reservation!));
         Assert.That((await daytimeQuota.StatusAsync("ip", 300)).RemainingSeconds, Is.Zero);
         await daytimeQuota.CompleteAsync(replacement.Reservation!);
         Assert.That((await daytimeQuota.StatusAsync("ip", 300)).UsedSeconds, Is.EqualTo(300));
@@ -201,11 +201,11 @@ public class RecordingQuotaTests
     }
 
     [Test]
-    public void CasContentionIsBounded()
+    public async Task CasContentionIsBounded()
     {
         var store = new ConflictingStore();
         using var quota = new AnonymousRecordingQuota(store, TimeProvider.System);
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await quota.ReserveAsync("ip", 300, Guid.NewGuid(), 0, [1], 6));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await quota.ReserveAsync("ip", 300, Guid.NewGuid(), 0, [1], 6));
         Assert.That(store.Attempts, Is.EqualTo(20));
     }
 }

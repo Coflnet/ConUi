@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
-import 'package:encrypt/encrypt.dart' as encrypt;
+import 'package:pointycastle/export.dart' as pc;
 
 import 'encryption_kdf_native.dart'
     if (dart.library.js_interop) 'encryption_kdf_web.dart' as kdf;
@@ -18,8 +18,7 @@ class EncryptionService {
   static const _nonceLength = 12;
   static const _tagLength = 16;
   late Uint8List _key;
-  late encrypt.IV _legacyIv;
-  late encrypt.Encrypter _legacyEncrypter;
+  late pc.ParametersWithIV<pc.KeyParameter> _legacyParams;
   bool _initialized = false;
 
   Future<void> initializeWithPassword(String password, String salt) async {
@@ -27,11 +26,10 @@ class EncryptionService {
 
     // Read compatibility only: old ciphertext has no authentication. Existing
     // data is upgraded when it is next encrypted; never write this format.
-    final legacyKey = encrypt.Key(Uint8List.fromList(
-        sha256.convert(utf8.encode('$password:$salt')).bytes));
-    _legacyIv = encrypt
-        .IV(Uint8List.fromList(md5.convert(utf8.encode('iv:$salt')).bytes));
-    _legacyEncrypter = encrypt.Encrypter(encrypt.AES(legacyKey));
+    _legacyParams = pc.ParametersWithIV(
+        pc.KeyParameter(Uint8List.fromList(
+            sha256.convert(utf8.encode('$password:$salt')).bytes)),
+        Uint8List.fromList(md5.convert(utf8.encode('iv:$salt')).bytes));
     _key = key;
     _initialized = true;
   }
@@ -50,8 +48,13 @@ class EncryptionService {
     if (encryptedText.startsWith('con:')) {
       throw const FormatException('Unsupported encryption version');
     }
-    return _legacyEncrypter.decrypt(encrypt.Encrypted.fromBase64(encryptedText),
-        iv: _legacyIv);
+    return _decryptLegacy(base64.decode(encryptedText));
+  }
+
+  String _decryptLegacy(Uint8List bytes) {
+    final decoder = pc.PaddedBlockCipher('AES/SIC/PKCS7')
+      ..init(false, pc.PaddedBlockCipherParameters(_legacyParams, null));
+    return utf8.decode(decoder.process(bytes));
   }
 
   Future<List<int>> encryptBytes(List<int> data) async {
@@ -73,9 +76,7 @@ class EncryptionService {
       }
       return _decrypt(bytes.sublist(_header.length));
     }
-    final plainText =
-        _legacyEncrypter.decrypt(encrypt.Encrypted(bytes), iv: _legacyIv);
-    return base64.decode(plainText);
+    return base64.decode(_decryptLegacy(bytes));
   }
 
   Future<Uint8List> _encrypt(List<int> data) async {

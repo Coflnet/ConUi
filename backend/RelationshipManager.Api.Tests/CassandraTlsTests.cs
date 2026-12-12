@@ -53,7 +53,7 @@ public class CassandraTlsTests
         if (accepted)
             await stream.AuthenticateAsClientAsync(options, deadline.Token);
         else
-            Assert.ThrowsAsync<AuthenticationException>(() => stream.AuthenticateAsClientAsync(options, deadline.Token));
+            await Assert.ThrowsAsync<AuthenticationException>(() => stream.AuthenticateAsClientAsync(options, deadline.Token));
         await serverTask;
         Assert.That(observedErrors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch), Is.EqualTo(expectedName != "sky-client"));
         Assert.That(observedErrors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors), Is.True, "The synthetic root must require explicit CA pinning");

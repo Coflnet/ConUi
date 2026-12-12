@@ -77,13 +77,16 @@ void main() {
     await tester.pumpWidget(
         _wrap(db: db, backupService: backupService, appSettings: appSettings));
     await _settle(tester);
-    await tester.scrollUntilVisible(find.text('Objects'), 300);
+    await tester.scrollUntilVisible(find.text('Objects').hitTestable(), 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Objects'));
     await _settle(tester);
     expect(find.byType(ObjectsScreen), findsOneWidget);
     expect(find.byType(BackButton), findsOneWidget);
     expect(find.widgetWithText(FloatingActionButton, 'Add Object'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
     await _settle(tester);
     expect(find.byType(ObjectsScreen), findsNothing);
     expect(find.byType(SettingsScreen), findsOneWidget);

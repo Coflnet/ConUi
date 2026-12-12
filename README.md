@@ -6,7 +6,7 @@ A full-stack application designed to track and manage relationships, people, pla
 
 This system is divided into two main components:
 * **Frontend (`flutter_app`)**: A cross-platform Flutter client app representing the user interface. It works offline using a local database and synchronizes data when a network connection is available. Data is encrypted prior to sync.
-* **Backend (`backend/RelationshipManager.Api`)**: An ASP.NET Core 8 Web API that provides authentication, metadata synchronization, blob storage, and live speech-to-text transcription for stories being recorded. The backend never needs to read user content - blobs are opaque, already-encrypted bytes to it.
+* **Backend (`backend/RelationshipManager.Api`)**: An ASP.NET Core 10 Web API that provides authentication, metadata synchronization, blob storage, and live speech-to-text transcription for stories being recorded. The backend never needs to read user content - blobs are opaque, already-encrypted bytes to it.
 
 Con opens directly into the local app; no account or guest-selection step is required. New users see a short introduction and can start by recording their first story without providing account details or location. Recording starts only after tapping the microphone. Title, people and relationship suggestions are extracted from the transcript and remain editable; other metadata can be added below. Account sign-in remains optional in Settings. Main navigation contains Map, People, Stories and Places; Objects remains available in Settings. On desktop, the sidebar offers the most recently saved story location as a shortcut to add another story there. Grouped map markers show one aggregate story count. A branded HTML loading screen explains the tool before Flutter is ready, includes search/social metadata and no-JavaScript guidance, and offers reload after a startup failure. German browser preferences use German copy; explicit `?lang=de` / `?lang=en` variants keep the loading screen and app language aligned. Reciprocal hreflang links, localized metadata and Open Graph locales identify these variants. After ten seconds the loading status updates honestly and a tip appears; tips rotate every fifteen seconds until the app opens or loading fails.
 
@@ -36,7 +36,7 @@ Recordings offer an explicit training-sample report: preview the shared story te
 
 ### Tech Stack
 * **Client:** Flutter / Dart (Local DB: sqflite)
-* **API:** C# / .NET 8 / ASP.NET Core
+* **API:** C# / .NET 10 / ASP.NET Core
 * **Databases/Storage:**
   * **ScyllaDB (Cassandra):** High-performance NoSQL database for structured user metadata and sync entries.
   * **MinIO:** S3-compatible object storage for the encrypted blobs (people, events, files) synced from the client. Storage is optional at start-up; the API still starts and answers 503 on the blob endpoints when it isn't reachable or configured.
@@ -48,12 +48,14 @@ Recordings offer an explicit training-sample report: preview the shared story te
 
 ### Prerequisites
 * [Docker](https://docs.docker.com/get-docker/) & Docker Compose (for running the database, object storage, and backend)
-* [Flutter SDK](https://docs.flutter.dev/get-started/install) (for running the frontend client)
-* [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) *(Optional: if you plan on debugging the backend locally outside of Docker)*
+* [Flutter 3.50.3 SDK](https://docs.flutter.dev/get-started/install) (for running the frontend client)
+* [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) *(Optional: if you plan on debugging the backend locally outside of Docker)*
 
 ### 1. Starting the Backend Environment
 
 The entire backend infrastructure (ScyllaDB, MinIO, and the .NET API) is containerized for easy local development.
+
+ScyllaDB 2026.4.1 starts with a fresh `scylla_2026_data` volume. The old `scylla_data` volume remains untouched. If you need existing development data, export it using ScyllaDB 5.4 before switching and import it into the new database.
 
 From the root of the workspace, run:
 
@@ -164,7 +166,7 @@ what ships to production.)
 3. `test` - runs `dotnet test` for `backend/RelationshipManager.sln` and `flutter test` for the
    app. Pull requests build this stage (see `.github/workflows/ci.yml`); it is not part of the
    final image, so a normal build never pays its cost.
-4. Final stage - an ASP.NET Core 8 runtime image with the published backend and the web build
+4. Final stage - an ASP.NET Core 10 runtime image with the published backend and the web build
    copied into `/app/wwwroot`, running as a non-root user on port 8000.
 
 ### Building and running it locally the way production does
@@ -198,7 +200,7 @@ at least 32 characters and not the development placeholder.
 
 While a user records a story, the client sends short audio segments (at speech pauses, with a six-second fallback; WAV PCM 16kHz mono is the primary case; `webm`/`ogg`/`mp4`/`mpeg` are also accepted) and the backend streams each one straight through to a speech-to-text upstream and returns the text - it is a pass-through, not a store.
 
-Sentence cuts use the same Silero v5 `VadIterator` approach as DiaFlutter through its canonical public upstream, [keyur2maru/vad v0.0.7](https://github.com/keyur2maru/vad/tree/28bb26c734e1e5ef6a1c14a07dfcdb7452dcbf93), pinned to commit `28bb26c734e1e5ef6a1c14a07dfcdb7452dcbf93` (MIT, © 2024–2025 Keyur Maru). No private fork source is bundled or needed for builds. The model is copied unchanged from that public commit's `companion-package/silero_vad_v5.onnx` into `flutter_app/assets/vad/`; SHA-256 is `2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f`, with its upstream MIT license alongside it. The iterator consumes existing microphone PCM locally and ends an utterance after about 512ms of silence; segments have a one-second minimum to avoid excessive tiny uploads. Continuous speech uses the existing quiet-cut fallback. Every segment must contain locally detected speech before upload; silence is skipped, and audio that could not be classified stays saved for retry. The ASR webservice also receives `vad_filter=true` to filter nonspeech before transcription. The model and ONNX Runtime 1.22 web assets are self-hosted; inference does not send audio elsewhere. Original PCM stays intact, and device-local segment lengths and speech decisions are saved before submission so retries preserve their identities after restart. Record 7 remains the microphone capture dependency; only upstream's PCM iterator is imported, bypassing its Record 6 microphone handler.
+Sentence cuts use the Silero v5 `VadIterator` from [vad 0.0.8](https://pub.dev/packages/vad/versions/0.0.8) (MIT, © 2024–2025 Keyur Maru). The model is copied unchanged from [upstream](https://github.com/keyur2maru/vad/tree/28bb26c734e1e5ef6a1c14a07dfcdb7452dcbf93)'s `companion-package/silero_vad_v5.onnx` into `flutter_app/assets/vad/`; SHA-256 is `2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f`, with its upstream MIT license alongside it. The iterator consumes existing microphone PCM locally and ends an utterance after about 512ms of silence; segments have a one-second minimum to avoid excessive tiny uploads. Continuous speech uses the existing quiet-cut fallback. Every segment must contain locally detected speech before upload; silence is skipped, and audio that could not be classified stays saved for retry. The ASR webservice also receives `vad_filter=true` to filter nonspeech before transcription. The model and ONNX Runtime 1.31.1 web assets are self-hosted; inference does not send audio elsewhere. Original PCM stays intact, and device-local segment lengths and speech decisions are saved before submission so retries preserve their identities after restart. Record 7 remains the microphone capture dependency; only upstream's PCM iterator is imported, bypassing its Record 6 microphone handler.
 
 * `GET /api/transcription/status` (public) → `{ "available": true|false, "usedSeconds": number, "remainingSeconds": number, "dailyLimitSeconds": 300|1200, "warningAfterSeconds": 180|null, "resetAt": "ISO UTC" }`, so the app can check availability and remaining transcription time when recording is requested.
 * `POST /api/transcription/segment` (public; optional Bearer authentication), body = raw audio bytes, `Content-Type: audio/wav`, optional `?language=xx` (two-letter ISO 639-1) → `{ "text": "..." }`.

@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 #
-# Production image for "Relationship Manager" (Coflnet/ConUi): a single ASP.NET Core 8 process
+# Production image for "Relationship Manager" (Coflnet/ConUi): a single ASP.NET Core 10 process
 # that serves the compiled Flutter web app from wwwroot and the REST API from the same port. See
 # README.md ("Container image and deployment") for how to build and run this locally.
 
 ########################################################################################
 # Stage: flutter-base - installs the exact Flutter SDK this project is developed with
 ########################################################################################
-FROM debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251 AS flutter-base
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS flutter-base
 
 # Minimal packages the `flutter` tool itself needs on Linux: git to fetch the SDK (and for
 # `flutter --version` afterwards), curl/unzip/xz-utils/ca-certificates for the tool's own
@@ -20,17 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Pin Flutter to the exact version this project is developed with (checked against the
-# development machine's `flutter --version`: Flutter 3.44.4, framework revision
-# ad70ec4617166f1c38e5d2bfd388af71fda14f06). No first-party or widely used pre-built Flutter
-# Docker image publishes every patch release as its own tag (cirruslabs/flutter stops at
-# 3.44.0, instrumentisto/flutter at 3.41.x, as of this writing) so the SDK is installed from
-# source here instead, pinned to the immutable `3.44.4` release tag in flutter/flutter. The
-# checkout is then verified against the exact commit above, so a moved/re-tagged ref fails the
-# build loudly instead of silently shipping a different SDK - the equivalent of a digest pin for
-# a source build.
-ARG FLUTTER_VERSION=3.44.4
-ARG FLUTTER_REVISION=ad70ec4617166f1c38e5d2bfd388af71fda14f06
+# Verify the release tag against the immutable Flutter framework revision.
+ARG FLUTTER_VERSION=3.50.3
+ARG FLUTTER_REVISION=493b58a7f990b9f69491a0116208c713946ece77
 RUN git clone --branch "${FLUTTER_VERSION}" --depth 1 https://github.com/flutter/flutter.git /opt/flutter \
     && cd /opt/flutter \
     && actual="$(git rev-parse HEAD)" \
@@ -69,7 +61,7 @@ RUN flutter build web --release --no-web-resources-cdn
 ########################################################################################
 # Stage: build - restores and publishes the ASP.NET Core backend
 ########################################################################################
-FROM mcr.microsoft.com/dotnet/sdk:8.0@sha256:738f72aff955d5c5690e06b6fc8ecd1b90ead564099a257ac528ff720b8da85f AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS build
 WORKDIR /src
 
 # Restore cached separately from the source: this layer only invalidates when the csproj changes.
@@ -106,11 +98,11 @@ COPY --from=backend-test /src/RelationshipManager.Api.Tests/RelationshipManager.
 COPY --from=flutter-test /web/pubspec.yaml /flutter-test.ok
 
 ########################################################################################
-# Final stage - ASP.NET Core 8 runtime + published backend + built web app
+# Final stage - ASP.NET Core 10 runtime + published backend + built web app
 #
-# Use package-managed Noble until the chiseled .NET 8 base includes the
+# Use package-managed Noble until the chiseled .NET 10 base includes the
 # patched libc6. Keep the same non-root UID and globalization settings.
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble@sha256:fb50a3d0efad014b4fa8ee85fa498818172e38216cc73742821319f9db827bb2 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS final
 RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update --error-on=any \
     && apt-get upgrade -y \

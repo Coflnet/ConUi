@@ -8,8 +8,7 @@
 // they're pushed, and any screen still on the stack that DOES listen to
 // DatabaseService picks the change up immediately.
 //
-// Swaps in a fake FilePicker platform implementation (see
-// backup_service_cache_cleanup_test.dart's doc comment for why) so
+// Swaps in a fake FilePicker platform implementation so
 // RestoreScreen's real pickBackupFile() call hands back a real backup file
 // this test built with a real (temp-dir-backed) BackupService, rather than
 // needing an actual SAF/document-picker dialog.
@@ -31,35 +30,33 @@ import '../support/test_database.dart';
 import '../support/localized_app.dart';
 import 'fake_destination.dart';
 
-/// Hands back [path] from pickFiles(), exactly as file_picker would once
-/// the user picks a real file (see pickBackupFile()'s doc comment for why
-/// this is a real filesystem path even on Android - a cache copy, but a
-/// real file either way).
-class _FakeFilePickerWithPath extends FilePicker {
+final class _PickedFile extends PlatformFile {
+  @override
+  final String path;
+  _PickedFile(this.path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeFilePickerWithPath extends FilePickerPlatform {
   final String path;
   _FakeFilePickerWithPath(this.path);
 
   @override
-  Future<FilePickerResult?> pickFiles({
+  Future<PlatformFile?> pickFile({
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     String? dialogTitle,
     String? initialDirectory,
     Function(FilePickerStatus)? onFileLoading,
-    bool? allowCompression,
-    bool allowMultiple = false,
-    bool? withData,
     int compressionQuality = 0,
-    bool? withReadStream,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
-    return FilePickerResult(
-        [PlatformFile(name: 'backup.zip', path: path, size: await File(path).length())]);
-  }
-
-  @override
-  Future<bool?> clearTemporaryFiles() async => true;
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => _PickedFile(path);
 }
 
 Future<void> _settle(WidgetTester tester, {int rounds = 60}) async {
@@ -114,7 +111,7 @@ void main() {
       );
     });
 
-    FilePicker.platform = _FakeFilePickerWithPath(backupPath);
+    FilePickerPlatform.instance = _FakeFilePickerWithPath(backupPath);
 
     var notifyCount = 0;
     destDb.addListener(() => notifyCount++);
@@ -193,7 +190,7 @@ void main() {
       (tester) async {
     final file = File('${tempRoot.path}/damaged.zip')..writeAsStringSync('not a ZIP');
     final service = BackupService(databaseService: createTestDatabaseService());
-    FilePicker.platform = _FakeFilePickerWithPath(file.path);
+    FilePickerPlatform.instance = _FakeFilePickerWithPath(file.path);
     await tester.pumpWidget(wrapLocalized(
       RestoreScreen(backupService: service), locale: const Locale('de')));
     await _settle(tester);
