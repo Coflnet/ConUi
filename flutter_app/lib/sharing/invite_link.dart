@@ -32,6 +32,9 @@ class InviteLink {
 
   static void clear() => platform.clearInvite();
 
+  static void remember(Uri? link) => platform.rememberInvite(link?.toString());
+  static bool resumeCreation() => platform.resumeCreation();
+
   Uri url(String origin) => Uri.parse(origin).replace(
       path: '/invite/$id',
       query: null,
