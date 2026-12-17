@@ -2,9 +2,9 @@ import '../sharing/sharing_search.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'view_routes.dart';
 import '../backup/backup_byte_format.dart';
 import '../backup/backup_password_dialog.dart';
-import '../backup/backup_create_screen.dart';
 import '../backup/backup_service.dart';
 import '../backup/restore_screen.dart';
 import '../l10n/gen/app_localizations.dart';
@@ -17,9 +17,7 @@ import '../widgets/sync_prompt.dart';
 import '../widgets/sync_progress_indicator.dart';
 import '../services/interaction_feedback.dart';
 import '../services/local_draft_store.dart';
-import 'contacts/contacts_import_screen.dart';
 import 'login_screen.dart';
-import 'objects/objects_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   /// Overridable so tests can supply a BackupService backed by a temp-dir
@@ -82,8 +80,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _openCreateBackup() async {
     await Navigator.of(context).push(
-      MaterialPageRoute(
-          builder: (_) => BackupCreateScreen(backupService: _backupService)),
+      ViewRoute.backup(_backupService),
     );
     await _loadBackupStatus();
   }
@@ -381,8 +378,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(
-                    builder: (_) => const ContactsImportScreen())),
+                ViewRoute.contacts()),
           ),
 
           const Divider(),
@@ -393,11 +389,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(
-                    builder: (_) => Scaffold(
-                          appBar: AppBar(title: Text(l10n.homeNavObjects)),
-                          body: const ObjectsScreen(),
-                        ))),
+                ViewRoute.objects()),
           ),
 
           const Divider(),

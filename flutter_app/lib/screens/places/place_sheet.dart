@@ -4,18 +4,18 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
+import '../view_routes.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../models/models.dart';
 import '../../services/database_service.dart';
+import '../../services/view_history.dart';
 import '../../services/interaction_feedback.dart';
 import '../../services/address_service.dart';
 import '../../services/recording_file_store.dart';
 import '../../widgets/recording_player.dart';
-import '../events/event_detail_screen.dart';
 import '../map/location_picker_screen.dart';
 import '../map/map_tile_layer.dart';
 import '../map/nearby_place.dart';
-import '../persons/person_detail_screen.dart';
 import '../quick_add/quick_add_sheet.dart';
 
 /// The place sheet: a place's editable name, its position on a small map
@@ -30,6 +30,7 @@ class PlaceSheet extends StatefulWidget {
   static Future<void> show(BuildContext context, {required String placeId}) {
     return showModalBottomSheet(
       context: context,
+      routeSettings: ViewPath(['place', placeId]),
       isScrollControlled: true,
       useSafeArea: true,
       builder: (context) => PlaceSheet(placeId: placeId),
@@ -281,7 +282,7 @@ class _StoryTile extends StatelessWidget {
             InkWell(
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => EventDetailScreen(eventId: event.id)),
+                ViewRoute.story(event.id),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -307,8 +308,7 @@ class _StoryTile extends StatelessWidget {
                             final person = persons.firstWhere((p) => p.name == name);
                             Navigator.push(
                               context,
-                              MaterialPageRoute(
-                                  builder: (_) => PersonDetailScreen(personId: person.id)),
+                              ViewRoute.person(person.id),
                             );
                           },
                         ))

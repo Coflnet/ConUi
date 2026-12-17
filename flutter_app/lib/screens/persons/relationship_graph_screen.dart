@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../view_routes.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../models/models.dart';
 import '../../relationships/family_graph.dart';
@@ -10,7 +11,6 @@ import '../../relationships/graph_layout.dart';
 import '../../relationships/relationship_text.dart';
 import '../../services/database_service.dart';
 import 'add_connection_dialog.dart';
-import 'person_detail_screen.dart';
 
 const double _nodeWidth = 132;
 const double _nodeHeight = 60;
@@ -294,7 +294,7 @@ class _RelationshipGraphScreenState extends State<RelationshipGraphScreen> {
                 Navigator.pop(sheetContext);
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => PersonDetailScreen(personId: personId)),
+                  ViewRoute.person(personId),
                 );
               },
             ),

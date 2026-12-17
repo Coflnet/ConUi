@@ -9,6 +9,7 @@ import '../../models/models.dart';
 import '../../services/auth_service.dart';
 import '../../services/database_service.dart';
 import '../../services/location_service.dart';
+import '../../services/view_history.dart';
 import '../../services/recording_file_store.dart';
 import '../../services/recording_recovery_service.dart';
 import '../../widgets/recovered_recordings_banner.dart';
@@ -91,6 +92,8 @@ class MapScreenState extends State<MapScreen> {
     final lng = prefs.getDouble(_mapLngKey);
     if (lat != null && lng != null) {
       setState(() {
+        // On refresh, keep the saved camera instead of fitting all places.
+        _fittedToPlacesOnce = context.read<ViewHistory?>()?.restored == true;
         _center = LatLng(lat, lng);
         _lastKnownCenter = _center;
         _zoom = prefs.getDouble(_mapZoomKey) ?? _zoom;

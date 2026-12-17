@@ -4,11 +4,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
+import '../screens/view_routes.dart';
 
 import '../l10n/gen/app_localizations.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/sync_service.dart';
+import '../services/view_history.dart';
 import '../widgets/account_required_dialog.dart';
 import '../widgets/support_report.dart';
 import '../widgets/sync_prompt.dart';
@@ -91,11 +93,12 @@ Future<bool> _unlockForSharing(BuildContext context) async {
 class SharingScreen extends StatefulWidget {
   final InviteLink? invite;
   final bool createInvite;
+  final String? reopenInvite;
   final bool devices;
-  const SharingScreen({super.key, this.invite, this.createInvite = false})
+  const SharingScreen({super.key, this.invite, this.createInvite = false, this.reopenInvite})
       : devices = false;
   const SharingScreen.devices({super.key})
-      : invite = null, createInvite = false, devices = true;
+      : invite = null, createInvite = false, reopenInvite = null, devices = true;
 
   @override
   State<SharingScreen> createState() => _SharingScreenState();
@@ -116,14 +119,19 @@ class _SharingScreenState extends State<SharingScreen> {
     super.initState();
     _invite = widget.invite;
     if (widget.devices) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       if (_invite != null && !context.read<AuthService>().isAuthenticated) {
         unawaited(_signIn());
       } else if (_invite == null && widget.createInvite) {
         unawaited(_newInvite());
       } else {
-        unawaited(_load());
+        await _load();
+        if (!mounted || widget.reopenInvite == null || _error != null ||
+            ModalRoute.isCurrentOf(context) != true) return;
+        final grant = context.read<SharingService>().outgoing.where((g) =>
+            g.id == widget.reopenInvite && g.status == 'invited').firstOrNull;
+        if (grant != null) await _showExisting(grant);
       }
     });
   }
@@ -248,8 +256,7 @@ class _SharingScreenState extends State<SharingScreen> {
   }
 
   void _openDevices() {
-    Navigator.push(context, MaterialPageRoute<void>(
-        builder: (_) => const SharingScreen.devices()));
+    Navigator.push(context, ViewRoute.devices());
   }
 
   Future<void> _scan({bool device = false}) async {
@@ -275,6 +282,7 @@ class _SharingScreenState extends State<SharingScreen> {
     if (code is PairingCode) return _pair(code);
     if (code is! InvitationCode) return;
     final invite = code.link;
+    InviteLink.remember(invite.url(auth.baseUrl));
     await Navigator.push(context,
         MaterialPageRoute<void>(builder: (_) => SharingScreen(invite: invite)));
     if (mounted) await _load();
@@ -300,6 +308,7 @@ class _SharingScreenState extends State<SharingScreen> {
     final service = context.read<SharingService>();
     final linkDevice = await showDialog<bool>(
         context: context,
+        routeSettings: grant == null ? null : ViewPath(['invite', grant.id]),
         builder: (_) => InviteDialog(service: service, link: link, grant: grant));
     if (linkDevice == true && mounted) await _pair();
   }
@@ -1004,9 +1013,7 @@ Widget sharedStoryTile(BuildContext context, SharedEntry entry) {
       ].where((value) => value.isNotEmpty).join(' · ')),
       onTap: () => Navigator.push(
           context,
-          MaterialPageRoute<void>(
-              builder: (_) =>
-                  SharedStoryScreen(owner: entry.owner, id: entry.id))));
+          ViewRoute.sharedStory(entry.owner, entry.id)));
 }
 
 class SharedStoryScreen extends StatelessWidget {
@@ -1329,7 +1336,7 @@ class StoryAudienceTile extends StatelessWidget {
           if (!context.mounted) return;
           if (service.outgoing.every((grant) => !grant.isActive)) {
             await Navigator.push(context,
-                MaterialPageRoute<void>(builder: (_) => const SharingScreen()));
+                ViewRoute.sharing());
             return;
           }
           final chosen = await chooseShareRecipients(
@@ -1366,7 +1373,7 @@ Future<void> showPersonShare(BuildContext context, Person person) async {
     if (!context.mounted) return;
     if (service.outgoing.every((grant) => !grant.isActive)) {
       await Navigator.push(context,
-          MaterialPageRoute<void>(builder: (_) => const SharingScreen()));
+          ViewRoute.sharing());
       return;
     }
     final selected = await chooseShareRecipients(
@@ -1480,9 +1487,7 @@ Widget sharedPersonTile(BuildContext context, SharedEntry entry) {
           .join(' · ')),
       onTap: () => Navigator.push(
           context,
-          MaterialPageRoute<void>(
-              builder: (_) =>
-                  SharedPersonScreen(owner: entry.owner, id: entry.id))));
+          ViewRoute.sharedPerson(entry.owner, entry.id)));
 }
 
 class SharedPersonScreen extends StatelessWidget {

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:latlong2/latlong.dart';
+import 'view_routes.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../models/place.dart';
 import '../services/database_service.dart';
 import '../services/auth_service.dart';
+import '../services/view_history.dart';
 import '../services/sync_service.dart';
 import '../widgets/sync_prompt.dart';
 import '../widgets/sync_progress_indicator.dart';
@@ -14,13 +16,10 @@ import 'map/map_screen.dart';
 import 'places/places_screen.dart';
 import 'places/place_sheet.dart';
 import 'objects/objects_screen.dart' show showObjectDetails;
-import 'settings_screen.dart';
 import '../sharing/sharing_search.dart';
 import '../sharing/sharing_screen.dart';
 import '../sharing/sharing_service.dart';
 import 'login_screen.dart';
-import 'persons/person_detail_screen.dart';
-import 'events/event_detail_screen.dart';
 import 'quick_add/quick_add_sheet.dart';
 
 enum SearchResultType { person, event, object, place }
@@ -66,6 +65,7 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void initState() {
     super.initState();
+    _selectedIndex = context.read<ViewHistory?>()?.tab ?? 0;
     _tabTransition = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 180),
@@ -77,8 +77,16 @@ class _HomeScreenState extends State<HomeScreen>
       _syncOnStart();
       final sharing = context.read<SharingService?>();
       if (sharing != null && (sharing.initialInvite != null || sharing.createInvite)) {
-        Navigator.push(context, MaterialPageRoute<void>(builder: (_) =>
-            SharingScreen(invite: sharing.initialInvite, createInvite: sharing.createInvite)));
+        Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            settings: const ViewPath(['sharing']),
+            builder: (_) => SharingScreen(
+              invite: sharing.initialInvite,
+              createInvite: sharing.createInvite,
+            ),
+          ),
+        );
       }
     });
   }
@@ -138,6 +146,7 @@ class _HomeScreenState extends State<HomeScreen>
   static const _wideLayoutBreakpoint = 840.0;
 
   void _onDestinationSelected(int index) {
+    context.read<ViewHistory?>()?.selectTab(index);
     if (index != _selectedIndex && !MediaQuery.disableAnimationsOf(context)) {
       _tabTransition.forward(from: 0);
     }
@@ -271,7 +280,7 @@ class _HomeScreenState extends State<HomeScreen>
             onPressed: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                ViewRoute.settings(),
               );
             },
           ),
@@ -533,19 +542,17 @@ class _HomeScreenState extends State<HomeScreen>
 
     switch (result.type) {
       case SearchResultType.person:
-        setState(() => _selectedIndex = 1);
+        _onDestinationSelected(1);
         Navigator.push(
           context,
-          MaterialPageRoute(
-              builder: (_) => PersonDetailScreen(personId: result.id)),
+          ViewRoute.person(result.id),
         );
         break;
       case SearchResultType.event:
-        setState(() => _selectedIndex = 2);
+        _onDestinationSelected(2);
         Navigator.push(
           context,
-          MaterialPageRoute(
-              builder: (_) => EventDetailScreen(eventId: result.id)),
+          ViewRoute.story(result.id),
         );
         break;
       case SearchResultType.object:
@@ -569,7 +576,7 @@ class _HomeScreenState extends State<HomeScreen>
         }
         break;
       case SearchResultType.place:
-        setState(() => _selectedIndex = 3);
+        _onDestinationSelected(3);
         await PlaceSheet.show(context, placeId: result.id);
         break;
     }

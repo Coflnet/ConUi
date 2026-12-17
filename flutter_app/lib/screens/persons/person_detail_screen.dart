@@ -2,17 +2,16 @@ import '../../sharing/sharing_screen.dart';
 import '../../sharing/sharing_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../view_routes.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../models/models.dart';
 import '../../relationships/family_graph.dart';
 import '../../relationships/relationship_text.dart';
 import '../../services/database_service.dart';
-import '../events/event_detail_screen.dart';
 import '../events/add_event_screen.dart';
 import 'add_connection_dialog.dart';
 import 'add_person_screen.dart';
 import 'edit_connection_dialog.dart';
-import 'relationship_graph_screen.dart';
 
 class PersonDetailScreen extends StatefulWidget {
   final String personId;
@@ -63,9 +62,7 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
                     tooltip: l10n.personDetailShowFamilyGraph,
                     onPressed: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
-                        builder: (_) => RelationshipGraphScreen(centerPersonId: person.id),
-                      ),
+                      ViewRoute.graph(person.id),
                     ),
                   ),
                   IconButton(
@@ -135,7 +132,7 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
                               Text(source.data == null || source.data!.isDeleted ? l10n.personStoryFactsSourceUnavailable : source.data!.title),
                             trailing: const Icon(Icons.open_in_new),
                             onTap: source.data == null || source.data!.isDeleted ? null :
-                              () => Navigator.push(context, MaterialPageRoute(builder: (_) => EventDetailScreen(eventId: fact.key))),
+                              () => Navigator.push(context, ViewRoute.story(fact.key)),
                           ),
                         ),
                     ],
@@ -343,9 +340,7 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
       onTap: neighbor != null
           ? () => Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (_) => PersonDetailScreen(personId: neighbor.id),
-                ),
+                ViewRoute.person(neighbor.id),
               )
           : null,
     );
@@ -488,9 +483,7 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
                   subtitle: Text(event.displayDate(locale)),
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (_) => EventDetailScreen(eventId: event.id),
-                    ),
+                    ViewRoute.story(event.id),
                   ),
                 )),
           ],

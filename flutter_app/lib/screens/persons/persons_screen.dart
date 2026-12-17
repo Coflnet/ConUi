@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../view_routes.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../models/models.dart';
 import '../../services/database_service.dart';
-import 'person_detail_screen.dart';
 import 'add_person_screen.dart';
 
 class PersonsScreen extends StatefulWidget {
@@ -176,9 +176,7 @@ class _PersonsScreenState extends State<PersonsScreen> {
   void _openPersonDetail(Person person) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => PersonDetailScreen(personId: person.id),
-      ),
+      ViewRoute.person(person.id),
     );
     _loadPersons();
   }

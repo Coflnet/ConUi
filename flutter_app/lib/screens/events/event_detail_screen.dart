@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import '../view_routes.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../models/models.dart';
 import '../../relationships/relationship_text.dart';
@@ -15,7 +16,6 @@ import '../../widgets/training_sample_dialog.dart';
 import '../../widgets/dia_correction_dialog.dart';
 import '../map/map_tile_layer.dart';
 import '../places/place_sheet.dart';
-import '../persons/person_detail_screen.dart';
 import '../persons/add_connection_dialog.dart';
 import 'add_event_screen.dart';
 import '../../widgets/story_photo.dart';
@@ -99,7 +99,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                         onTap: () => showStoryAttachments(context, event)),
                     if (sharing != null && sharing.auth.userId != null && sharing.entry(sharing.userId, event.id) != null)
                       ListTile(leading: const Icon(Icons.forum_outlined), title: Text(l10n.sharingShared),
-                        onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SharedStoryScreen(owner: sharing.userId, id: event.id)))),
+                        onTap: () => Navigator.push(context, ViewRoute.sharedStory(sharing.userId, event.id))),
                     const SizedBox(height: 16),
                     if (event.description != null) ...[
                       _buildSection(l10n.eventDetailDescriptionHeading, event.description!,
@@ -207,8 +207,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                         ? null
                         : () => Navigator.push(
                               context,
-                              MaterialPageRoute(
-                                  builder: (_) => PersonDetailScreen(personId: person.id)),
+                              ViewRoute.person(person.id),
                             ),
                   ),
                 );
@@ -257,10 +256,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => Navigator.push(
                                 context,
-                                MaterialPageRoute(
-                                  builder: (_) => PersonDetailScreen(
-                                      personId: connection.person1Id),
-                                )),
+                                ViewRoute.person(connection.person1Id)),
                           )),
                         ))
                     .toList());

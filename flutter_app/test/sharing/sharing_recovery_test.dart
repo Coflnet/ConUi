@@ -175,7 +175,7 @@ void main() {
             return http.Response(_shares, 200);
           case '/api/sharing/invites':
             invited.complete();
-            return http.Response('{"status":"invited"}', 200);
+            return http.Response('{"id":"test-invite","status":"invited"}', 200);
           default:
             throw StateError('Unexpected request');
         }

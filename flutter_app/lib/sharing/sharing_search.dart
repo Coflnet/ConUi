@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../screens/view_routes.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../widgets/sync_prompt.dart';
-import 'sharing_screen.dart';
 
 enum SharingDestination {
   manage([
@@ -43,7 +43,7 @@ enum SharingDestination {
   Future<void> open(BuildContext context) async {
     if (this == manage) {
       await Navigator.push(context,
-          MaterialPageRoute<void>(builder: (_) => const SharingScreen()));
+          ViewRoute.sharing());
     } else {
       await syncWithPrompts(context);
     }

@@ -3,11 +3,12 @@ import '../../sharing/sharing_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import '../view_routes.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../models/models.dart';
 import '../../services/database_service.dart';
+import '../../services/view_history.dart';
 import 'add_event_screen.dart';
-import 'event_detail_screen.dart';
 
 /// Localized label for a story's [EventType], shared by every screen that
 /// shows or picks one (this list, the add/edit story form, home's search
@@ -43,8 +44,14 @@ class EventsScreen extends StatefulWidget {
 }
 
 class _EventsScreenState extends State<EventsScreen> {
-  DateTime _selectedMonth = DateTime.now();
-  bool _showYears = false;
+  late final _history = context.read<ViewHistory?>();
+  late DateTime _selectedMonth = _history?.month ?? DateTime.now();
+  late bool _showYears = _history?.showYears ?? false;
+
+  void _changeCalendar(VoidCallback change) {
+    setState(change);
+    _history?.selectCalendar(_selectedMonth, _showYears);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +102,7 @@ class _EventsScreenState extends State<EventsScreen> {
                                     l10n.eventsYearStories(yearCounts[year]!)),
                                 trailing: const Icon(Icons.chevron_right),
                                 selected: year == _selectedMonth.year,
-                                onTap: () => setState(() {
+                                onTap: () => _changeCalendar(() {
                                   final yearEvents = datedStories.where(
                                       (event) => event.dateTime.year == year);
                                   _selectedMonth = DateTime(
@@ -155,14 +162,14 @@ class _EventsScreenState extends State<EventsScreen> {
           IconButton(
             tooltip: l10n.eventsPreviousYear,
             icon: const Icon(Icons.keyboard_double_arrow_left),
-            onPressed: () => setState(() {
+            onPressed: () => _changeCalendar(() {
               _selectedMonth =
                   DateTime(_selectedMonth.year - 1, _selectedMonth.month);
             }),
           ),
           Expanded(
             child: TextButton(
-              onPressed: () => setState(() => _showYears = !_showYears),
+              onPressed: () => _changeCalendar(() => _showYears = !_showYears),
               child: Column(
                 children: [
                   Text('${_selectedMonth.year} · ${l10n.eventsYearOverview}'),
@@ -174,7 +181,7 @@ class _EventsScreenState extends State<EventsScreen> {
           IconButton(
             tooltip: l10n.eventsNextYear,
             icon: const Icon(Icons.keyboard_double_arrow_right),
-            onPressed: () => setState(() {
+            onPressed: () => _changeCalendar(() {
               _selectedMonth =
                   DateTime(_selectedMonth.year + 1, _selectedMonth.month);
             }),
@@ -194,7 +201,7 @@ class _EventsScreenState extends State<EventsScreen> {
             tooltip: AppLocalizations.of(context).eventsPreviousMonth,
             icon: const Icon(Icons.chevron_left),
             onPressed: () {
-              setState(() {
+              _changeCalendar(() {
                 _selectedMonth = DateTime(
                   _selectedMonth.year,
                   _selectedMonth.month - 1,
@@ -216,7 +223,7 @@ class _EventsScreenState extends State<EventsScreen> {
             tooltip: AppLocalizations.of(context).eventsNextMonth,
             icon: const Icon(Icons.chevron_right),
             onPressed: () {
-              setState(() {
+              _changeCalendar(() {
                 _selectedMonth = DateTime(
                   _selectedMonth.year,
                   _selectedMonth.month + 1,
@@ -254,9 +261,7 @@ class _EventsScreenState extends State<EventsScreen> {
   void _openEventDetail(Event event) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => EventDetailScreen(eventId: event.id),
-      ),
+      ViewRoute.story(event.id),
     );
   }
 

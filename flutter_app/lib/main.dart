@@ -14,6 +14,8 @@ import 'services/interaction_feedback.dart';
 import 'services/startup_language_stub.dart'
     if (dart.library.js_interop) 'services/startup_language_web.dart';
 import 'screens/home_screen.dart';
+import 'screens/view_routes.dart';
+import 'services/view_history.dart';
 import 'sharing/invite_link.dart';
 import 'sharing/sharing_service.dart';
 import 'widgets/app_page_transitions.dart';
@@ -25,6 +27,7 @@ void main() async {
 
   final invite = InviteLink.restore();
   final createInvite = InviteLink.resumeCreation();
+  final signInCallback = kIsWeb && Uri.base.queryParameters.containsKey('code');
   final dbService = DatabaseService();
   final authService = AuthService();
   final appSettings = AppSettingsService();
@@ -47,15 +50,22 @@ void main() async {
   }
 
   final syncService = SyncService(dbService, authService);
+  final signedIn = signInCallback && authService.isAuthenticated &&
+      !authService.signInFailed && !authService.signInUnavailable;
   final sharing = SharingService(authService, dbService, syncService,
       initialInvite: invite,
-      createInvite: createInvite && authService.isAuthenticated &&
-          !authService.signInFailed && !authService.signInUnavailable);
+      createInvite: createInvite && signedIn);
   syncService.syncSharedRecords = sharing.syncWhenReady;
 
   runApp(
     MultiProvider(
       providers: [
+        if (kIsWeb)
+          Provider.value(value: ViewHistory(
+            authService.userId,
+            restore: invite == null && !createInvite,
+            signedIn: signedIn,
+          )),
         ChangeNotifierProvider.value(value: dbService),
         ChangeNotifierProvider.value(value: authService),
         ChangeNotifierProvider.value(value: syncService),
@@ -77,7 +87,10 @@ class RelationshipManagerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appSettings = context.watch<AppSettingsService>();
+    final history = context.read<ViewHistory?>();
     return MaterialApp(
+      navigatorObservers: [?history],
+      onGenerateInitialRoutes: history == null ? null : (_) => initialViews(history),
       onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
       locale: appSettings.languageOverride,
       localizationsDelegates: const [
