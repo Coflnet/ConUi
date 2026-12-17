@@ -284,7 +284,7 @@ requests outside the local build are blocked.
 ### Sync keys and backups
 
 To add another device, sign in to the **same account** on both. On the
-unlocked device open **Settings → Sharing & sync → Add my own device**.
+unlocked device open **Settings → Sharing & sync → My devices → Add my own device**.
 Choose **Scan QR code** there on the new device, or copy and paste the
 pairing code. Compare the eight digits on both screens. Only send the key
 if both devices are yours and the numbers match. Select **Sync now** on the
@@ -292,9 +292,12 @@ new device. A pairing works once and expires after five minutes. If you
 cancel or lose the connection, start again with a fresh code.
 
 Pairing gives a device access to all synced data. To invite someone with
-their own account, choose **Share with someone else** instead. They can
-scan the invitation in the same scanner or paste its link, then request
-access for you to approve. Keep invitation links private. Camera access
+their own account, choose **Invite someone** under **Sharing & sync**.
+Show the QR code, share the link, or enter their email address. Sending by
+email restricts that same invitation to the specified address. Recipients can
+open the link directly or choose **Accept invitation** to scan the QR code
+or paste the link. They then request access for you to approve.
+Keep invitation links private. Camera access
 is requested when scanning, and web scanning needs HTTPS or localhost.
 
 ```text
@@ -437,8 +440,8 @@ direction has its own exclusions and can be revoked independently. Received
 stories show their owner and are read-only. **Add a perspective** opens the
 regular recorder and saves the response in the speaker’s own collection.
 
-Copy-link and QR invitations work without an SMTP relay. Configure
-`Sharing__Smtp__Host` and `Sharing__Smtp__From` to enable email invitations.
+Without an SMTP relay, the email action opens a draft in the sender’s email app.
+Configure `Sharing__Smtp__Host` and `Sharing__Smtp__From` to send directly.
 Optional settings include `Sharing__Smtp__Port` (587),
 `Sharing__Smtp__UseTls` (true), `Sharing__Smtp__Username`,
 `Sharing__Smtp__Password`, and `Sharing__PublicOrigin`
