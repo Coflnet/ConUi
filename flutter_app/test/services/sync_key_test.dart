@@ -30,6 +30,7 @@ void main() {
   final receipt = 'f' * 64;
   var invalidReceipt = false;
   var loseResetResponse = false;
+  var sharing = false;
   late TempDirBackupDestinationProvider destination;
 
   Future<SyncService> device([DatabaseService? database]) async {
@@ -47,7 +48,7 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('sync-archive');
     addTearDown(() => dir.delete(recursive: true));
     destination = TempDirBackupDestinationProvider(dir);
-    invalidReceipt = truncated = loseResetResponse = false;
+    sharing = invalidReceipt = truncated = loseResetResponse = false;
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({
       'user_id': 'owner',
@@ -111,6 +112,9 @@ void main() {
               200,
             );
           case '/api/sync/key/reset':
+            if (sharing) {
+              return http.Response('{"slug":"sync_sharing_key_required"}', 409);
+            }
             final body = jsonDecode(r.body);
             expect(body['expectedKeyId'], id);
             expect(body['exportReceipt'], receipt);
@@ -198,6 +202,17 @@ void main() {
     expect(await restarted.prepareEncryption(), isFalse);
     expect(restarted.lastError, 'sync_key_conflict');
     expect(restarted.needsEncryptionPassword, isTrue);
+  });
+
+  test('reset preserves the old key when sharing needs it', () async {
+    id = 'a' * 64;
+    sharing = true;
+    expect(await sync.prepareEncryption(), isFalse);
+    await sync.saveCloudArchive('en');
+    await expectLater(sync.startNewSync(), throwsStateError);
+    expect(sync.lastError, 'sync_sharing_key_required');
+    expect(sync.isUnlocked, isFalse);
+    expect(id, 'a' * 64);
   });
 
   test(

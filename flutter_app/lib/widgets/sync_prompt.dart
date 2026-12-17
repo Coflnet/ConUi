@@ -378,7 +378,9 @@ class _SyncArchiveDialogState extends State<_SyncArchiveDialog> {
         _confirmation.clear();
         _saved = false;
         _busy = false;
-        _error = widget.reset ? l10n.syncResetFailed : l10n.syncKeyBackupFailed;
+        _error = widget.sync.lastError == 'sync_sharing_key_required'
+            ? l10n.syncResetSharing
+            : widget.reset ? l10n.syncResetFailed : l10n.syncKeyBackupFailed;
       });
     }
   }

@@ -656,6 +656,7 @@
   "syncResetAction": "Neue Synchronisierung starten",
   "syncResetBody": "Wenn du eine neue Synchronisierung startest, werden die bisherigen Synchronisierungsdaten in der Cloud dauerhaft gelöscht. Geschichten und Aufnahmen auf diesem Gerät bleiben erhalten und werden mit einem neuen Schlüssel synchronisiert. Lade zuerst die verschlüsselte Cloud-Sicherung herunter und bewahre sie zusammen mit deinem alten Schlüssel oder Passwort auf.",
   "syncResetConfirm": "Gib zur Bestätigung RESET ein",
+  "syncResetSharing": "Dieses Konto benötigt den aktuellen Schlüssel zum Teilen von Geschichten. Die Synchronisierung wurde nicht zurückgesetzt. Kopple ein entsperrtes Gerät oder stelle eine Sicherung mit dem Schlüssel wieder her.",
   "syncResetFailed": "Die neue Synchronisierung konnte nicht gestartet werden. Prüfe deine Verbindung und lade für einen neuen Versuch eine aktuelle Sicherung herunter.",
   "syncCloudArchiveDownload": "Verschlüsselte Cloud-Sicherung herunterladen",
   "syncCloudArchiveSaved": "Verschlüsselte Cloud-Sicherung gespeichert.",

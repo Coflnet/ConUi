@@ -831,6 +831,7 @@
   "syncResetAction": "Start new sync",
   "syncResetBody": "Starting a new sync permanently deletes the current cloud sync data. Stories and recordings saved on this device stay here and are synced with a new key. Download the encrypted cloud backup first and keep it with your old key or password.",
   "syncResetConfirm": "Type RESET to confirm",
+  "syncResetSharing": "This account uses its current key for story sharing. Sync was not reset. Pair an unlocked device or restore a backup with the key.",
   "syncResetFailed": "Could not start a new sync. Check your connection and download a fresh backup to try again.",
   "syncCloudArchiveDownload": "Download encrypted cloud backup",
   "syncCloudArchiveSaved": "Encrypted cloud backup saved.",

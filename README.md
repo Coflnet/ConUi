@@ -329,7 +329,13 @@ on the device, or you can paste the `key` value from an old `sync-key.json`.
 Restore merges live records, keeps newer local edits and checks recording bytes.
 Choose **Sync now** to upload restored stories with the current key.
 
-Reset permanently removes the previous cloud sync history and objects. Stories
+Reset requires a complete archive of current sync objects. If the account has
+encrypted sharing keys or live shared records, Con keeps the current key to
+protect access. Pair an unlocked device or restore a backup containing the key.
+
+Reset removes the previous cloud sync history and sync objects. Uploads already
+authorized for the old location can still finish for up to 15 minutes, but they
+cannot be added to the new sync. Shared attachments are kept separately. Stories
 and recordings on this device stay here and are queued for upload, including
 those synced earlier. A device with the previous key pauses until you unlock
 again or start over. If a cloud change arrives after export, download a fresh

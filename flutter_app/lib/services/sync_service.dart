@@ -513,7 +513,12 @@ class SyncService extends ChangeNotifier {
   void _checkKeyConflict(http.Response response) {
     if (response.statusCode != 409) return;
     final error = jsonDecode(response.body);
-    if (error is! Map || error['slug'] != 'sync_key_conflict') return;
+    if (error is! Map) return;
+    if (error['slug'] == 'sync_sharing_key_required') {
+      _lastError = 'sync_sharing_key_required';
+      throw StateError(_lastError!);
+    }
+    if (error['slug'] != 'sync_key_conflict') return;
     lockEncryption();
     _lastError = 'sync_key_conflict';
     throw StateError(_lastError!);
