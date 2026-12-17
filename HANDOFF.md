@@ -4,6 +4,67 @@ Written for the next Claude Code session. Read fully before acting. Start the se
 `/run/media/ekwav/Data/dev/Con/ConUi-work/integration` (not in `dev/Connections`, which is a
 stale Angular clone kept only for reference).
 
+## QR sharing and device pairing — 2026-12-17
+
+Sign in before scanning or pasting so a browser sign-in redirect cannot
+discard a code. On December 17 the release web build passed the Chromium
+flows below with both the in-memory test host and the real API backed by a
+disposable Scylla 2026.4.1 instance. The tests used synthetic camera frames
+and accounts. All 304 backend tests and 11 Flutter sharing tests passed.
+
+The two actions in Settings → Sharing & sync have different trust boundaries.
+An invitation uses the existing fragment secret and still requires owner
+approval. The optional `identifyOwner=true` preview query distinguishes the
+owner's own invitation with `share_own_invite` (404). Older clients retain
+the original response. Never send an invite secret to the pairing API.
+
+For a device, the text and QR encode `con-pair:1:<uuid>:<sender public key>`.
+The authenticated POST routes under `/api/pairings` create, claim, check
+status, send, receive and cancel. Every lookup checks the JWT account.
+Separate random sender/receiver tokens are kept in memory on the endpoints
+and hashed in storage. The new `pairings_v1` Cassandra table uses conditional
+writes and remaining TTL, plus an absolute five-minute deadline. Claim, send
+and receive each succeed once. A lost delivery response requires a fresh pairing.
+
+Both devices use ephemeral X25519, HKDF-SHA256 bound to the account, ID and
+ordered public keys, and an eight-digit HMAC comparison. The sender must
+confirm the comparison before uploading the AES-GCM envelope. The receiver
+checks the account, salt and registered fingerprint before secure storage.
+Ordinary sync still controls activation and local data ownership. Compare
+on trusted screens. Compromised clients, a modified web app or approving
+without checking can expose data. A relay can deny service.
+
+The generator, pairing screen and scanner are separate deferred imports.
+[`zxing2`](https://pub.dev/packages/zxing2) (BSD-3-Clause) decodes frames
+locally in Dart without a web plugin registrant or a CDN. Both payloads use
+ASCII, avoiding the non-ASCII decoding issue [fixed upstream](https://github.com/xvrh/zxing-dart/commit/451735096fa4489188cbb2239e3c92349fa3494e)
+after the pinned 0.2.4 release. CameraX supplies Android frames and getUserMedia supplies
+web frames. Run `flutter build web --release --no-web-resources-cdn --source-maps`
+and check `sources` in the JS maps for `zxing2`, `qr_flutter` and `qr_scanner`.
+Only deferred parts should contain them. From `flutter_app` run
+`dotnet run --file test/browser/qr_pairing.cs` with .NET 10, Chromium and
+Playwright (`PLAYWRIGHT_MODULE` can point to the installed module). It serves
+the build on loopback with the real API, development identities and in-memory
+stores. The test passes rendered QR images through a synthetic browser camera
+and exercises code paste in a separate context. No live database, mail,
+object storage or deployment is needed.
+
+Local verification on December 13 used the same release flags before and
+after (`--no-web-resources-cdn --no-wasm-dry-run --no-pub`). The main script
+went from 5,770,018 to 5,769,184 bytes. The new `main.dart.js_N.part.js`
+files were 22,272 bytes (1, generator), 23,802 (3, pairing) and 60,345 (4,
+scanner). All 45 zxing2 source entries were in part 4. Chromium requested
+no parts on opening Sharing & sync and loaded part 4 only for scanning.
+Both E2E flows passed, including denial/retry, account checks and replay.
+The debug APK built with optional camera hardware. No physical camera or
+live Cassandra was tested.
+
+Backend tests passed 304/304. Flutter analysis matched all 136 baseline
+diagnostics. The single-worker Flutter suite passed 1,117 with two RSS
+diagnostics skipped and one Quick Add live-transcript timeout. The full
+Quick Add file passed 21/21 separately. A two-worker run also missed the
+recorder auto-stop deadline. Both timing tests passed together in isolation.
+
 ## Consented training sample reports — 2026-10-04
 
 This section supersedes the runtime source/image below. Source `7d3fbd81df2abdc4f41a9eb175d3a3680dd12a92` is live
