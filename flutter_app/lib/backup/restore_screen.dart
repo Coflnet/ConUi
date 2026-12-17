@@ -74,10 +74,18 @@ class _RestoreScreenState extends State<RestoreScreen> {
         await _service.clearPickedFileCache();
         return;
       }
-      final picked = file.requiresPassword
+      final prepared = await _service.prepareRestore(file);
+      if (!mounted) {
+        await _service.clearPickedFileCache();
+        return;
+      }
+      final picked = prepared.requiresPassword
           ? await showBackupPasswordDialog<PickedBackupFile>(
-              context, submit: file.unlock)
-          : file;
+              context,
+              submit: prepared.unlock,
+              cloudArchive: prepared.isCloudArchive,
+            )
+          : prepared;
       if (picked == null || !mounted) {
         await _service.clearPickedFileCache();
         if (mounted) Navigator.of(context).maybePop();
@@ -332,6 +340,10 @@ class _RestoreScreenState extends State<RestoreScreen> {
           const SizedBox(height: 4),
           Text(l10n.backupRestoreResultRecordings(
               result.recordingsRestoredCount, result.recordingsAlreadyPresentCount)),
+          if (_picked!.isCloudArchive) ...[
+            const SizedBox(height: 8),
+            Text(l10n.cloudArchiveRestoreSync),
+          ],
           if (warnings.isNotEmpty) ...[
             const SizedBox(height: 16),
             Text(l10n.backupRestoreWarningsTitle,

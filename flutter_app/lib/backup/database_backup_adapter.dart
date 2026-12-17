@@ -94,17 +94,15 @@ class DatabaseBackupAdapter implements BackupDataSource, BackupDataSink {
 
   @override
   Future<String?> existingRecordingChecksum(String id) async {
+    if (!await recordingStore.exists(id)) return null;
     final row = await databaseService.getLocalRecording(id);
     if (row?.sha256 != null) return row!.sha256;
     // Bookkeeping row missing or not yet finalized, but bytes might still
     // be on disk (e.g. a recording captured before this table existed) -
     // fall back to actually hashing them so a real conflict is never
     // mistaken for "nothing here yet".
-    if (await recordingStore.exists(id)) {
-      final bytes = await recordingStore.readBytes(id);
-      return sha256.convert(bytes).toString();
-    }
-    return null;
+    final bytes = await recordingStore.readBytes(id);
+    return sha256.convert(bytes).toString();
   }
 
   @override

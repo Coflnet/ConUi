@@ -8,22 +8,33 @@ Future<T?> showBackupPasswordDialog<T>(
   required Future<T> Function(String) submit,
   bool confirm = false,
   bool syncKey = false,
+  bool cloudArchive = false,
+  String? cancelLabel,
 }) => showDialog<T>(
   context: context,
   barrierDismissible: false,
-  builder: (context) =>
-      _BackupPasswordDialog(submit: submit, confirm: confirm, syncKey: syncKey),
+  builder: (context) => _BackupPasswordDialog(
+    submit: submit,
+    confirm: confirm,
+    syncKey: syncKey,
+    cloudArchive: cloudArchive,
+    cancelLabel: cancelLabel,
+  ),
 );
 
 class _BackupPasswordDialog<T> extends StatefulWidget {
   final Future<T> Function(String) submit;
   final bool confirm;
   final bool syncKey;
+  final bool cloudArchive;
+  final String? cancelLabel;
 
   const _BackupPasswordDialog({
     required this.submit,
     required this.confirm,
     required this.syncKey,
+    required this.cloudArchive,
+    this.cancelLabel,
   });
 
   @override
@@ -81,6 +92,10 @@ class _BackupPasswordDialogState<T> extends State<_BackupPasswordDialog<T>> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (widget.cloudArchive) ...[
+                Text(l10n.cloudArchiveRestoreCredentialHint),
+                const SizedBox(height: 12),
+              ],
               if (widget.confirm) ...[
                 Text(
                   widget.syncKey
@@ -92,7 +107,9 @@ class _BackupPasswordDialogState<T> extends State<_BackupPasswordDialog<T>> {
               TextFormField(
                 controller: _password,
                 decoration: InputDecoration(
-                  labelText: l10n.backupPasswordLabel,
+                  labelText: widget.cloudArchive
+                      ? l10n.cloudArchiveRestoreCredential
+                      : l10n.backupPasswordLabel,
                 ),
                 obscureText: true,
                 autocorrect: false,
@@ -101,6 +118,9 @@ class _BackupPasswordDialogState<T> extends State<_BackupPasswordDialog<T>> {
                 enabled: !_busy,
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
+                    if (widget.cloudArchive) {
+                      return l10n.cloudArchiveRestoreCredentialRequired;
+                    }
                     return l10n.backupPasswordRequired;
                   }
                   if (widget.confirm && value.trim().runes.length < 10) {
@@ -135,7 +155,9 @@ class _BackupPasswordDialogState<T> extends State<_BackupPasswordDialog<T>> {
                         ? l10n.syncKeyBackupFailed
                         : switch (_error) {
                             BackupPasswordException() =>
-                              l10n.backupPasswordFailed,
+                              widget.cloudArchive
+                                  ? l10n.cloudArchiveRestoreCredentialFailed
+                                  : l10n.backupPasswordFailed,
                             UnsupportedBackupVersionException() =>
                               l10n.backupRestoreVersionRecovery,
                             _ => l10n.backupRestoreInvalidRecovery,
@@ -156,7 +178,7 @@ class _BackupPasswordDialogState<T> extends State<_BackupPasswordDialog<T>> {
         actions: [
           TextButton(
             onPressed: _busy ? null : () => Navigator.pop(context),
-            child: Text(l10n.commonCancel),
+            child: Text(widget.cancelLabel ?? l10n.commonCancel),
           ),
           FilledButton(
             onPressed: _busy ? null : _submit,

@@ -149,33 +149,15 @@ class BackupRestorer {
     onProgress?.call(const BackupProgress(phase: BackupPhase.restoringData));
 
     final dataJson = _readDataJson(opened.archive);
-    final entityResults = <EntityMergeResult>[];
-    final toApply = <BackupEntityRecord>[];
-
-    for (final table in backupEntityTables) {
-      final rawList = (dataJson[table] as List?) ?? const [];
-      for (final raw in rawList) {
-        final record =
-            BackupEntityRecord.fromJson(table, Map<String, dynamic>.from(raw as Map));
-        final existing = await sink.existingUpdatedAt(table, record.id);
-        final MergeOutcome outcome;
-        if (existing == null) {
-          outcome = MergeOutcome.added;
-        } else if (record.updatedAt.isAfter(existing)) {
-          outcome = MergeOutcome.updated;
-        } else {
-          outcome = MergeOutcome.skipped;
-        }
-        entityResults
-            .add(EntityMergeResult(table: table, id: record.id, outcome: outcome));
-        if (outcome != MergeOutcome.skipped) {
-          toApply.add(record);
-        }
-      }
-    }
-
-    checkCancelled();
-    await sink.applyEntityRestore(toApply);
+    final entityResults = await mergeBackupEntities(
+      [
+        for (final table in backupEntityTables)
+          for (final raw in (dataJson[table] as List?) ?? const [])
+            BackupEntityRecord.fromJson(table, Map<String, dynamic>.from(raw as Map)),
+      ],
+      sink,
+      isCancelled: isCancelled,
+    );
 
     var syncKeyRestoreFailed = false;
     if (importSyncKey != null) {

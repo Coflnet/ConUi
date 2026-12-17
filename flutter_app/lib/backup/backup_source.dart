@@ -1,4 +1,6 @@
 import 'backup_entity.dart';
+import 'backup_exceptions.dart';
+import 'backup_progress.dart';
 
 /// Everything [BackupWriter] needs to read from local storage. Implemented
 /// against the real database/recording store by DatabaseBackupAdapter (see
@@ -131,4 +133,31 @@ abstract class BackupDataSink {
   /// changes nothing") as a single atomic transaction: either all of it
   /// lands, or none of it does.
   Future<void> applyEntityRestore(List<BackupEntityRecord> entities);
+}
+
+Future<List<EntityMergeResult>> mergeBackupEntities(
+  Iterable<BackupEntityRecord> records,
+  BackupDataSink sink, {
+  BackupCancelCheck? isCancelled,
+}) async {
+  final results = <EntityMergeResult>[];
+  final toApply = <BackupEntityRecord>[];
+  for (final record in records) {
+    if (isCancelled?.call() == true) throw const BackupCancelledException();
+    final existing = await sink.existingUpdatedAt(record.table, record.id);
+    final outcome = existing == null
+        ? MergeOutcome.added
+        : record.updatedAt.isAfter(existing)
+        ? MergeOutcome.updated
+        : MergeOutcome.skipped;
+    results.add(EntityMergeResult(
+      table: record.table,
+      id: record.id,
+      outcome: outcome,
+    ));
+    if (outcome != MergeOutcome.skipped) toApply.add(record);
+  }
+  if (isCancelled?.call() == true) throw const BackupCancelledException();
+  await sink.applyEntityRestore(toApply);
+  return results;
 }

@@ -18,6 +18,7 @@ import 'backup_restore_result.dart';
 import 'backup_restorer.dart';
 import 'backup_writer.dart';
 import 'database_backup_adapter.dart';
+import 'sync_archive_restore.dart';
 
 /// What one recording's file (WAV in a story's attachments) looks like to
 /// the "this backup will include" preview, before anything is written.
@@ -69,10 +70,20 @@ class BackupCreateFailed extends BackupCreateOutcome {
 class PickedBackupFile {
   final InputStream Function() open;
   final BackupEncryption? _encryption;
-  const PickedBackupFile(this.open) : _encryption = null;
-  PickedBackupFile._unlocked(this.open, this._encryption);
+  final SyncArchive? _archive;
+  final SyncArchiveSnapshot? _snapshot;
+
+  const PickedBackupFile(this.open)
+    : _encryption = null, _archive = null, _snapshot = null;
+  PickedBackupFile._unlocked(this.open, this._encryption)
+    : _archive = null, _snapshot = null;
+  PickedBackupFile._cloud(this.open, this._archive, this._snapshot)
+    : _encryption = null;
+
+  bool get isCloudArchive => _archive != null;
 
   bool get requiresPassword {
+    if (isCloudArchive) return _snapshot == null;
     if (_encryption != null) return false;
     final input = open();
     try {
@@ -85,6 +96,11 @@ class PickedBackupFile {
   Future<PickedBackupFile> unlock(String password) async {
     final input = open();
     try {
+      final archive = _archive;
+      if (archive != null) {
+        final snapshot = await archive.unlockWithCredential(input, password);
+        return PickedBackupFile._cloud(open, archive, snapshot);
+      }
       final encryption = await BackupEncryption.unlock(password, input);
       return PickedBackupFile._unlocked(open, encryption);
     } finally {
@@ -291,10 +307,32 @@ class BackupService {
     }
   }
 
+  /// Detects a cloud ZIP and tries the original key when this device has it.
+  Future<PickedBackupFile> prepareRestore(PickedBackupFile picked) async {
+    if (picked.requiresPassword || picked.isCloudArchive || picked._encryption != null) {
+      return picked;
+    }
+    final input = picked.open();
+    try {
+      final archive = SyncArchive.inspect(input);
+      if (archive == null) return picked;
+      final key = await archive.readDeviceKey();
+      final snapshot = key == null ? null : await archive.unlock(input, key);
+      return PickedBackupFile._cloud(picked.open, archive, snapshot);
+    } finally {
+      await input.close();
+    }
+  }
+
   /// Parses and validates [picked] far enough to show the user what it
   /// contains, without writing anything. Throws a [BackupRestoreException]
   /// subtype if the archive is unreadable/unsupported/corrupt.
   BackupPreview previewRestore(PickedBackupFile picked) {
+    if (picked.isCloudArchive) {
+      final snapshot = picked._snapshot;
+      if (snapshot == null) throw const BackupPasswordException();
+      return BackupPreview(manifest: snapshot.manifest);
+    }
     final input = picked.open();
     try {
       return BackupRestorer().preview(picked._encryption?.wrapInput(input) ?? input);
@@ -311,6 +349,15 @@ class BackupService {
     BackupProgressCallback? onProgress,
     BackupCancelCheck? isCancelled,
   }) {
+    if (picked.isCloudArchive) {
+      final snapshot = picked._snapshot;
+      if (snapshot == null) throw const BackupPasswordException();
+      return _withVerifiedInput(
+        picked.open(), null,
+        (input) => snapshot.apply(input, _adapter,
+            onProgress: onProgress, isCancelled: isCancelled),
+      );
+    }
     if (picked._encryption != null) {
       onProgress?.call(const BackupProgress(phase: BackupPhase.verifying));
     }
