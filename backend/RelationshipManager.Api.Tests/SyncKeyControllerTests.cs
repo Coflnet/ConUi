@@ -21,7 +21,9 @@ public sealed class SyncKeyControllerTests
         using var read = await client.GetAsync(KeyRoute);
         using var register = await client.PostAsJsonAsync(KeyRoute, new { keyId = KeyId, legacy = false });
         using var backup = await client.PostAsJsonAsync(BackupRoute, new { keyId = KeyId, wrappedKey = (string?)null });
-        Assert.That(new[] { read.StatusCode, register.StatusCode, backup.StatusCode }, Is.All.EqualTo(HttpStatusCode.Unauthorized));
+        using var reset = await client.PostAsJsonAsync(KeyRoute + "/reset", new ResetSyncKeyRequest(KeyId, null, null));
+        Assert.That(new[] { read.StatusCode, register.StatusCode, backup.StatusCode, reset.StatusCode },
+            Is.All.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [TestCase("live-sync")]
@@ -113,6 +115,30 @@ public sealed class SyncKeyControllerTests
         Assert.That(remove.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(await client.GetFromJsonAsync<SyncKeyResponse>(KeyRoute),
             Is.EqualTo(new SyncKeyResponse("local", KeyId, Legacy: false)));
+    }
+
+    [Test]
+    public async Task BackupCanRequireAnEmptyOrUnchangedPasswordSlot()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var client = await factory.StartAsync();
+        var owner = Authorize(client, factory);
+        await factory.SyncStore.TryRegisterSyncKeyAsync(owner, KeyId, legacy: false);
+        var first = "con:v1:" + Convert.ToBase64String(new byte[60]);
+        var replacement = "con:v1:" + Convert.ToBase64String(Enumerable.Repeat((byte)1, 60).ToArray());
+        using var create = await client.PostAsJsonAsync(BackupRoute,
+            new StoreSyncKeyBackupRequest(KeyId, first, RequireEmpty: true));
+        using var duplicate = await client.PostAsJsonAsync(BackupRoute,
+            new StoreSyncKeyBackupRequest(KeyId, replacement, RequireEmpty: true));
+        using var replace = await client.PostAsJsonAsync(BackupRoute,
+            new StoreSyncKeyBackupRequest(KeyId, replacement, ExpectedWrappedKey: first));
+        using var staleRemoval = await client.PostAsJsonAsync(BackupRoute,
+            new StoreSyncKeyBackupRequest(KeyId, null, ExpectedWrappedKey: first));
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(duplicate.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(replace.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(staleRemoval.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That((await client.GetFromJsonAsync<SyncKeyResponse>(KeyRoute))?.WrappedKey, Is.EqualTo(replacement));
     }
 
     [Test]
