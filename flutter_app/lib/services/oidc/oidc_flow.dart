@@ -101,7 +101,10 @@ class OidcWebFlow {
     }
     final stored = readSession();
     clearSession();
-    replaceUrl('${callback.origin}/');
+    final language = callback.queryParameters['lang'];
+    final localeQuery =
+        language == 'de' || language == 'en' ? '?lang=$language' : '';
+    replaceUrl('${callback.origin}/$localeQuery');
     if (stored == null) {
       throw const FormatException('Sign-in session missing');
     }

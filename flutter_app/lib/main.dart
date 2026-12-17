@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +11,8 @@ import 'services/auth_service.dart';
 import 'services/database_service.dart';
 import 'services/sync_service.dart';
 import 'services/interaction_feedback.dart';
+import 'services/startup_language_stub.dart'
+    if (dart.library.js_interop) 'services/startup_language_web.dart';
 import 'screens/home_screen.dart';
 import 'sharing/invite_link.dart';
 import 'sharing/sharing_service.dart';
@@ -23,14 +27,22 @@ void main() async {
   final dbService = DatabaseService();
   final authService = AuthService();
   final appSettings = AppSettingsService();
-  final requestedLanguage = kIsWeb ? Uri.base.queryParameters['lang'] : null;
   await Future.wait([
     dbService.initialize(),
     authService.initialize(),
     appSettings.initialize(),
   ]);
-  if (requestedLanguage == 'de' || requestedLanguage == 'en') {
-    await appSettings.setLanguageOverride(Locale(requestedLanguage!));
+  if (kIsWeb) {
+    Future<void> applyRequestedLanguage() async {
+      final language = Uri.base.queryParameters['lang'];
+      if (language == 'de' || language == 'en') {
+        await appSettings.setLanguageOverride(Locale(language!));
+      }
+    }
+
+    // The startup overlay can still change the URL before the first frame.
+    listenForStartupLanguage(() => unawaited(applyRequestedLanguage()));
+    await applyRequestedLanguage();
   }
 
   final syncService = SyncService(dbService, authService);

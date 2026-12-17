@@ -79,51 +79,88 @@
       const tip = document.getElementById('loading-tip');
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
       const requestedLanguage = new URLSearchParams(location.search).get('lang');
-      const explicitLanguage = requestedLanguage === 'de' || requestedLanguage === 'en';
-      const language = explicitLanguage ? requestedLanguage : languages.find(locale => /^(de|en)(-|$)/i.test(locale)) || 'en';
-      const english = !language.toLowerCase().startsWith('de');
-      const canonical = 'https://con.coflnet.com/' + (explicitLanguage ? '?lang=' + requestedLanguage : '');
-      document.querySelector('link[rel="canonical"]').href = canonical;
-      document.querySelector('meta[property="og:url"]').content = canonical;
-      document.querySelector('.languages a[hreflang="' + (english ? 'en' : 'de') + '"]').setAttribute('aria-current', 'true');
-      document.getElementById('javascript-guidance').remove();
-      if (english) {
-        document.documentElement.lang = 'en';
-        document.getElementById('languages').setAttribute('aria-label', 'Language');
-        document.title = 'Con – Preserve stories and relationships';
-        const description = 'Preserve stories, people and relationships with Con, including audio recordings. Start without an account on this device, with optional encrypted sync.';
-        document.querySelector('meta[name="description"]').content = description;
-        document.querySelector('meta[property="og:title"]').content = document.title;
-        document.querySelector('meta[property="og:description"]').content = description;
-        document.querySelector('meta[property="og:locale"]').content = 'en_GB';
-        document.querySelector('meta[property="og:locale:alternate"]').content = 'de_DE';
-        document.getElementById('welcome-title').textContent = 'Keep stories. Connect people.';
-        document.getElementById('welcome-copy').textContent = 'Save memories as stories and audio recordings. Remember the people behind them and how they are connected.';
-        document.getElementById('welcome-privacy').textContent = 'Start without an account. Your stories and recordings are saved on this device. An account is optional, for example to sync securely between your devices using encryption.';
-        status.textContent = 'Loading Con …';
-        retry.textContent = 'Reload';
-      }
-      document.getElementById('loading').hidden = false;
-      retry.addEventListener('click', () => location.reload());
-      const tips = english ? [
+      const preferredLanguage = languages.find(locale => /^(de|en)(-|$)/i.test(locale)) || 'en';
+      const languageNav = document.getElementById('languages');
+      const description = 'Preserve stories, people and relationships with Con, including audio recordings. Start without an account on this device, with optional encrypted sync.';
+      const translations = [
+        ['title', 'textContent', 'Con – Preserve stories and relationships'],
+        ['meta[name="description"]', 'content', description],
+        ['meta[property="og:title"]', 'content', 'Con – Preserve stories and relationships'],
+        ['meta[property="og:description"]', 'content', description],
+        ['meta[property="og:locale"]', 'content', 'en_GB'],
+        ['meta[property="og:locale:alternate"]', 'content', 'de_DE'],
+        ['#welcome-title', 'innerHTML', 'Keep stories. Connect people.'],
+        ['#welcome-copy', 'textContent', 'Save memories as stories and audio recordings. Remember the people behind them and how they are connected.'],
+        ['#welcome-privacy', 'textContent', 'Start without an account. Your stories and recordings are saved on this device. An account is optional, for example to sync securely between your devices using encryption.'],
+        ['#retry', 'textContent', 'Reload'],
+      ].map(([selector, property, en]) => {
+        const element = document.querySelector(selector);
+        return { element, property, en, de: element[property] };
+      });
+      const tips = { en: [
         'Tip: Capture a memory in your own voice with an audio recording.',
         'Tip: Review detected information about people before saving the story.',
         'Tip: Create a backup in Settings to keep a separate copy of your stories and recordings.',
         'Tip: An account is optional. Add one for encrypted sync between your devices.',
-      ] : [
+      ], de: [
         'Tipp: Halte eine Erinnerung mit einer Audioaufnahme in deiner eigenen Stimme fest.',
         'Tipp: Prüfe erkannte Informationen zu Personen, bevor du die Geschichte speicherst.',
         'Tipp: Erstelle in den Einstellungen eine Sicherung, um Geschichten und Aufnahmen auch als separate Kopie aufzubewahren.',
         'Tipp: Ein Konto ist optional. Füge eines für den verschlüsselten Abgleich zwischen deinen Geräten hinzu.',
-      ];
+      ] };
+      let language;
       let tipIndex = 0;
       let tipTimer;
+      function updateLoadingCopy() {
+        const english = language === 'en';
+        if (startup.classList.contains('failed')) {
+          status.textContent = english ? 'Con could not start. Check your connection and try again.' : 'Con konnte nicht starten. Prüfe deine Verbindung und versuche es erneut.';
+        } else if (tip.hidden) {
+          status.textContent = english ? 'Loading Con …' : 'Con wird geladen …';
+        } else {
+          status.textContent = english ? 'Con is still loading. Thank you for your patience …' : 'Con wird noch geladen. Danke für deine Geduld …';
+          tip.textContent = tips[language][tipIndex];
+        }
+      }
+      function setLanguage(requested) {
+        const explicit = requested === 'de' || requested === 'en';
+        language = explicit ? requested : preferredLanguage.slice(0, 2).toLowerCase();
+        const canonical = 'https://con.coflnet.com/' + (explicit ? '?lang=' + language : '');
+        document.querySelector('link[rel="canonical"]').href = canonical;
+        document.querySelector('meta[property="og:url"]').content = canonical;
+        document.documentElement.lang = language;
+        languageNav.setAttribute('aria-label', language === 'en' ? 'Language' : 'Sprache');
+        for (const link of languageNav.querySelectorAll('a')) {
+          if (link.lang === language) link.setAttribute('aria-current', 'true');
+          else link.removeAttribute('aria-current');
+        }
+        for (const {element, property, en, de} of translations) {
+          element[property] = language === 'en' ? en : de;
+        }
+        updateLoadingCopy();
+      }
+      setLanguage(requestedLanguage);
+      for (const link of languageNav.querySelectorAll('a')) {
+        link.addEventListener('click', event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          // The current document may still be completing a one-use OIDC callback.
+          const url = new URL(location.href);
+          url.searchParams.set('lang', link.lang);
+          history.replaceState(history.state, '', url);
+          setLanguage(link.lang);
+          window.dispatchEvent(new Event('con-startup-language'));
+        });
+      }
+      document.getElementById('javascript-guidance').remove();
+      document.getElementById('loading').hidden = false;
+      retry.addEventListener('click', () => location.reload());
       const loadingTimer = setTimeout(() => {
-        status.textContent = english ? 'Con is still loading. Thank you for your patience …' : 'Con wird noch geladen. Danke für deine Geduld …';
         tip.hidden = false;
-        tip.textContent = tips[tipIndex++];
+        updateLoadingCopy();
         tipTimer = setInterval(() => {
-          tip.textContent = tips[tipIndex++ % tips.length];
+          tipIndex = (tipIndex + 1) % tips[language].length;
+          updateLoadingCopy();
         }, 15000);
       }, 10000);
       function stopLoadingUpdates() {
@@ -135,7 +172,7 @@
         stopLoadingUpdates();
         tip.hidden = true;
         startup.classList.add('failed');
-        status.textContent = english ? 'Con could not start. Check your connection and try again.' : 'Con konnte nicht starten. Prüfe deine Verbindung und versuche es erneut.';
+        updateLoadingCopy();
         retry.hidden = false;
       }
       window.addEventListener('error', failed, true);

@@ -110,6 +110,21 @@ void main() {
     await expectLater(flow.finish(client), throwsFormatException);
     expect(requests, 1);
   });
+  test('switching locale during the exchange preserves one callback and login', () async {
+    url = '${await callback()}&lang=de';
+    client = MockClient((_) async {
+      expect(stored, isNull);
+      expect(url, 'https://con.coflnet.com/?lang=de');
+      requests++;
+      // The startup overlay changes only lang on the current document.
+      url = Uri.parse(url).replace(queryParameters: {'lang': 'en'}).toString();
+      expect(await flow.finish(client), isNull);
+      return http.Response('{"access_token":"idp-token"}', 200);
+    });
+    expect(await flow.finish(client), 'idp-token');
+    expect(url, 'https://con.coflnet.com/?lang=en');
+    expect(requests, 1);
+  });
   test('wrong state consumes the session without exchanging', () async {
     url = (await callback()).replaceFirst('state=', 'state=wrong');
     await expectLater(flow.finish(client), throwsFormatException);
