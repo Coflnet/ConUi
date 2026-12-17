@@ -345,6 +345,22 @@ class AuthService extends ChangeNotifier {
       ..headers['Authorization'] = 'Bearer $_token');
   }
 
+  // Retry a transient read once. Never replay a write or change identities.
+  Future<http.Response> readWithRetry(String path) async {
+    final token = _token;
+    Future<http.Response> read() =>
+        authenticatedGet(path).timeout(const Duration(seconds: 15));
+    try {
+      final response = await read();
+      if (response.statusCode < 500 || token != _token) return response;
+    } on http.ClientException {
+      if (token != _token) rethrow;
+    } on TimeoutException {
+      if (token != _token) rethrow;
+    }
+    return read();
+  }
+
   Future<http.Response> authenticatedGet(String path, {String? syncKeyId}) async {
     return _http.get(
       Uri.parse('$baseUrl$path'),

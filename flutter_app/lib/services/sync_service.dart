@@ -156,6 +156,8 @@ class SyncService extends ChangeNotifier {
   /// no-op in that case; this just gives the UI something to show instead
   /// of silence.
   bool get needsSignIn => !_auth.isAuthenticated;
+  bool get sessionExpired => _lastError == 'key_lookup_http_401' ||
+      _lastError == 'key_registration_http_401' || _lastError == 'sync_http_401';
   String? get lastError => _lastError;
   DateTime? get lastSyncTime => _lastSyncTime;
 
@@ -235,10 +237,12 @@ class SyncService extends ChangeNotifier {
         _lastError = 'different_sync_account';
         return false;
       }
-      final response = await _auth.authenticatedGet('/api/sync/key')
-          .timeout(const Duration(seconds: 15));
+      final response = await _auth.readWithRetry('/api/sync/key');
       _checkAccount(store, revision);
-      if (response.statusCode != 200) throw StateError('Key lookup failed');
+      if (response.statusCode != 200) {
+        _lastError = 'key_lookup_http_${response.statusCode}';
+        return false;
+      }
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       EncryptionService? key;
       switch (data['mode']) {
@@ -280,7 +284,7 @@ class SyncService extends ChangeNotifier {
       await _activate(store, revision, key);
       return true;
     } catch (_) {
-      if (_sameAccount(store)) _lastError = 'key_unavailable';
+      if (_sameAccount(store)) _lastError ??= 'key_unavailable';
       return false;
     } finally {
       _isSyncing = false;
@@ -297,7 +301,10 @@ class SyncService extends ChangeNotifier {
       'keyId': key.keyId, 'legacy': legacy,
     }).timeout(const Duration(seconds: 15));
     _checkAccount(store, revision);
-    if (response.statusCode != 200) throw StateError('Key registration failed');
+    if (response.statusCode != 200) {
+      _lastError = 'key_registration_http_${response.statusCode}';
+      throw StateError('Key registration failed');
+    }
     _registeredId = key.keyId;
   }
 
@@ -528,6 +535,7 @@ class SyncService extends ChangeNotifier {
     _checkSyncSession();
     _checkKeyConflict(response);
     if (response.statusCode != 200) {
+      if (response.statusCode == 401) _lastError = 'sync_http_401';
       if (response.statusCode == 503) {
         try {
           final error = jsonDecode(response.body);
