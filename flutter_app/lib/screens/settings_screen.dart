@@ -108,31 +108,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _changeKeyBackup(bool enable) async {
     final sync = context.read<SyncService>();
-    final l10n = AppLocalizations.of(context);
-    if (enable) {
-      await showBackupPasswordDialog<bool>(context, confirm: true, syncKey: true,
-          submit: (password) async {
-        await sync.setPasswordBackup(password);
-        return true;
-      });
-      return;
+    if (enable && !sync.hasPasswordBackup) {
+      await showBackupPasswordDialog<void>(
+        context,
+        confirm: true,
+        syncKey: true,
+        submit: sync.setPasswordBackup,
+      );
+    } else if (!enable && sync.hasPasswordBackup) {
+      await showSyncArchiveDialog(context, sync);
     }
-    final remove = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.syncKeyRemove),
-        content: Text(l10n.syncKeyRemoveHint),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l10n.syncKeyRemoveAction)),
-        ],
-      ),
-    );
-    if (!mounted || remove != true) return;
-    try {
-      await sync.setPasswordBackup(null);
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.syncKeyBackupFailed)));
+    if (mounted && sync.lastError == 'sync_key_conflict') {
+      await syncWithPrompts(context);
     }
   }
 

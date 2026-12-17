@@ -45,12 +45,144 @@ Widget app(SyncService sync, AuthService auth, {String locale = 'en'}) => MultiP
       ),
     );
 
+class _RecoverySync extends SyncService {
+  _RecoverySync(AuthService auth) : super(createTestDatabaseService(), auth);
+
+  bool unlocked = false;
+  bool failArchive = true;
+  bool conflictOnReset = false;
+  int resetAttempts = 0;
+  String? savedPassword;
+
+  @override
+  bool get isUnlocked => unlocked;
+
+  @override
+  bool get needsEncryptionPassword => !unlocked;
+
+  @override
+  bool get hasOriginalPassword => !unlocked;
+
+  @override
+  String? lastError;
+
+  @override
+  Future<bool> prepareEncryption({String? confirmedAccount}) async {
+    lastError = null;
+    return unlocked;
+  }
+
+  @override
+  Future<void> forceFullSync() async {
+    lastError = 'sync_key_conflict';
+    unlocked = false;
+  }
+
+  @override
+  Future<void> saveCloudArchive(String language) async {
+    if (failArchive) throw StateError('Download did not complete');
+  }
+
+  @override
+  Future<void> startNewSync() async {
+    resetAttempts++;
+    if (conflictOnReset) {
+      lastError = 'sync_key_conflict';
+      throw StateError('Key changed');
+    }
+    unlocked = true;
+  }
+
+  @override
+  Future<void> setPasswordBackup(String? password) async {
+    savedPassword = password;
+  }
+}
+
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   setUp(() => SharedPreferences.setMockInitialValues({
         'auth_token': 'fake.token.value',
         'user_id': 'u1',
       }));
+
+  testWidgets('a fresh cloud download and typed confirmation gate every reset', (
+    tester,
+  ) async {
+    final auth = AuthService();
+    await tester.runAsync(auth.initialize);
+    final sync = _RecoverySync(auth);
+    await tester.pumpWidget(app(sync, auth));
+    await tester.tap(find.text('Sync now'));
+    await tester.pumpAndSettle();
+    final recovery = find.text('Forgot password? Start new sync');
+    final reset = find.widgetWithText(FilledButton, 'Start new sync');
+    final download = find.text('Download encrypted cloud backup');
+    final confirmation = find.widgetWithText(TextField, 'Type RESET to confirm');
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(recovery);
+    await tester.enterText(confirmation, 'RESET');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(reset).onPressed, isNull);
+    await tap(download);
+    expect(find.textContaining('cloud backup was not saved'), findsOneWidget);
+    expect(tester.widget<FilledButton>(reset).onPressed, isNull);
+
+    sync.failArchive = false;
+    await tap(download);
+    expect(find.text('Encrypted cloud backup saved.'), findsOneWidget);
+    await tester.enterText(confirmation, 'reset');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(reset).onPressed, isNull);
+    await tester.enterText(confirmation, 'RESET');
+    await tester.pumpAndSettle();
+    sync.conflictOnReset = true;
+    await tap(reset);
+    expect(find.textContaining('sync key changed on another device'), findsOneWidget);
+    expect(sync.resetAttempts, 1);
+
+    await tap(recovery);
+    expect(tester.widget<TextField>(confirmation).controller!.text, isEmpty);
+    expect(find.text('Encrypted cloud backup saved.'), findsNothing);
+    await tap(download);
+    await tester.enterText(confirmation, 'RESET');
+    await tester.pumpAndSettle();
+    sync.conflictOnReset = false;
+    await tap(reset);
+    expect(find.text('Back up sync key with a password'), findsOneWidget);
+    expect(find.text('Skip for now'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Backup password'),
+      'new-sync-password',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Confirm backup password'),
+      'new-sync-password',
+    );
+    await tap(find.text('Continue'));
+    expect(sync.savedPassword, 'new-sync-password');
+    expect(find.text('Unlock encrypted sync'), findsNothing);
+    expect(sync.resetAttempts, 2);
+  });
+
+  testWidgets('a conflict during manual sync opens the unlock prompt with context', (
+    tester,
+  ) async {
+    final auth = AuthService();
+    await tester.runAsync(auth.initialize);
+    final sync = _RecoverySync(auth)..unlocked = true;
+    await tester.pumpWidget(app(sync, auth));
+    await tester.tap(find.text('Sync now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unlock encrypted sync'), findsOneWidget);
+    expect(find.textContaining('sync key changed on another device'), findsOneWidget);
+    expect(find.text('Forgot password? Start new sync'), findsOneWidget);
+  });
 
   testWidgets('a missing device key offers file restore without a password prompt',
       (tester) async {

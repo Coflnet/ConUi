@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../backup/backup_password_dialog.dart';
 import '../backup/restore_screen.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../services/interaction_feedback.dart';
@@ -18,7 +19,9 @@ Future<bool> syncWithPrompts(BuildContext context) async {
     return false;
   }
   if (!context.mounted) return false;
+  var keyChanged = sync.lastError == 'sync_key_conflict';
   var ready = await sync.prepareEncryption();
+  keyChanged = keyChanged || sync.lastError == 'sync_key_conflict';
   if (!context.mounted) return false;
   if (sync.needsAccountConfirmation) {
     final account = sync.accountId;
@@ -47,39 +50,47 @@ Future<bool> syncWithPrompts(BuildContext context) async {
     if (!context.mounted) return false;
   }
   bool success = false;
-  if (!ready && sync.needsEncryptionPassword) {
-    success =
-        await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => _UnlockSyncDialog(sync: sync),
-        ) ??
-        false;
-  } else if (ready) {
+  if (ready) {
     try {
       await sync.forceFullSync();
       success = sync.lastError == null && !sync.needsSignIn && sync.isUnlocked;
     } catch (_) {
       success = false;
     }
+    if (sync.lastError == 'sync_key_conflict' && context.mounted) {
+      keyChanged = true;
+      ready = await sync.prepareEncryption();
+    } else {
+      keyChanged = false;
+    }
+  }
+  if (!context.mounted) return false;
+  final l10n = AppLocalizations.of(context);
+  if (!ready && sync.needsEncryptionPassword) {
+    success =
+        await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _UnlockSyncDialog(sync: sync, keyChanged: keyChanged),
+        ) ??
+        false;
   }
   if (context.mounted && success) {
     context.read<InteractionFeedback?>()?.play(FeedbackCue.success);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(AppLocalizations.of(context).homeSyncComplete)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(l10n.homeSyncComplete)));
   } else if (context.mounted &&
       !sync.needsEncryptionPassword &&
       !sync.needsSignIn) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          sync.lastError?.contains('storage_unavailable') == true
-              ? AppLocalizations.of(context).syncStorageUnavailable
-              : AppLocalizations.of(context).settingsSyncRecovery,
+          keyChanged || sync.lastError == 'sync_key_conflict'
+              ? l10n.syncKeyChanged
+              : _syncError(l10n, sync, l10n.settingsSyncRecovery),
         ),
         action: SnackBarAction(
-          label: AppLocalizations.of(context).commonRetry,
+          label: l10n.commonRetry,
           onPressed: () => syncWithPrompts(context),
         ),
       ),
@@ -88,9 +99,15 @@ Future<bool> syncWithPrompts(BuildContext context) async {
   return success;
 }
 
+String _syncError(AppLocalizations l10n, SyncService sync, String fallback) =>
+    sync.lastError?.contains('storage_unavailable') == true
+    ? l10n.syncStorageUnavailable
+    : fallback;
+
 class _UnlockSyncDialog extends StatefulWidget {
   final SyncService sync;
-  const _UnlockSyncDialog({required this.sync});
+  final bool keyChanged;
+  const _UnlockSyncDialog({required this.sync, required this.keyChanged});
 
   @override
   State<_UnlockSyncDialog> createState() => _UnlockSyncDialogState();
@@ -102,6 +119,7 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
   bool _busy = false;
   bool _failed = false;
   bool _original = false;
+  late bool _keyChanged = widget.keyChanged;
 
   Future<void> _unlock() async {
     if (_busy || !_form.currentState!.validate()) return;
@@ -111,13 +129,58 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
     });
     try {
       await widget.sync.recoverAndSync(_password.text, useOriginal: _original);
+      if (await _refreshChangedKey()) return;
       if (!widget.sync.isUnlocked) throw StateError('Sync did not unlock');
       TextInput.finishAutofillContext();
       if (mounted) Navigator.pop(context, widget.sync.lastError == null);
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (!await _refreshChangedKey() && mounted) {
+        setState(() => _failed = true);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool> _refreshChangedKey() async {
+    if (!mounted || widget.sync.lastError != 'sync_key_conflict') return false;
+    await widget.sync.prepareEncryption();
+    if (mounted) {
+      setState(() {
+        _original = false;
+        _failed = false;
+        _keyChanged = true;
+      });
+    }
+    return true;
+  }
+
+  Future<void> _startNewSync() async {
+    final sync = widget.sync;
+    final l10n = AppLocalizations.of(context);
+    final reset = await showSyncArchiveDialog(context, sync, reset: true);
+    if (!mounted) return;
+    if (sync.lastError == 'sync_key_conflict') {
+      await _refreshChangedKey();
+      return;
+    }
+    if (!reset) return;
+    final syncSucceeded = sync.lastError == null && sync.isUnlocked;
+    if (sync.isUnlocked) {
+      await showBackupPasswordDialog<void>(
+        context,
+        confirm: true,
+        syncKey: true,
+        cancelLabel: l10n.syncPasswordSkip,
+        submit: sync.setPasswordBackup,
+      );
+    }
+    if (await _refreshChangedKey()) return;
+    if (mounted) {
+      Navigator.pop(
+        context,
+        syncSucceeded && sync.lastError == null && sync.isUnlocked,
+      );
     }
   }
 
@@ -144,6 +207,11 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_keyChanged)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(l10n.syncKeyChanged),
+                  ),
                 Text(
                   wrapped
                       ? l10n.syncKeyRecovery
@@ -186,10 +254,7 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Text(
-                      widget.sync.lastError?.contains('storage_unavailable') ==
-                              true
-                          ? l10n.syncStorageUnavailable
-                          : l10n.syncUnlockFailed,
+                      _syncError(l10n, widget.sync, l10n.syncUnlockFailed),
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.error,
                       ),
@@ -200,6 +265,12 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
                     padding: const EdgeInsets.only(top: 16),
                     child: SyncProgressIndicator(sync: widget.sync),
                   ),
+                TextButton(
+                  onPressed: _busy ? null : _startNewSync,
+                  child: Text(
+                    canUnlock ? l10n.syncForgotPassword : l10n.syncResetAction,
+                  ),
+                ),
               ],
             ),
           ),
@@ -226,6 +297,165 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
               onPressed: _busy ? null : _unlock,
               child: Text(_busy ? l10n.syncInProgress : l10n.syncUnlockAction),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<bool> showSyncArchiveDialog(
+  BuildContext context,
+  SyncService sync, {
+  bool reset = false,
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _SyncArchiveDialog(sync: sync, reset: reset),
+    ) ??
+    false;
+
+class _SyncArchiveDialog extends StatefulWidget {
+  const _SyncArchiveDialog({required this.sync, required this.reset});
+
+  final SyncService sync;
+  final bool reset;
+
+  @override
+  State<_SyncArchiveDialog> createState() => _SyncArchiveDialogState();
+}
+
+class _SyncArchiveDialogState extends State<_SyncArchiveDialog> {
+  static const _confirmationWord = 'RESET';
+  final _confirmation = TextEditingController();
+  bool _saved = false;
+  bool _busy = false;
+  String? _error;
+
+  bool get _canSubmit =>
+      !_busy &&
+      _saved &&
+      (!widget.reset || _confirmation.text == _confirmationWord);
+
+  Future<void> _download() async {
+    if (_busy) return;
+    final l10n = AppLocalizations.of(context);
+    setState(() {
+      _busy = true;
+      _saved = false;
+      _error = null;
+    });
+    try {
+      await widget.sync.saveCloudArchive(l10n.localeName);
+      if (mounted) setState(() => _saved = true);
+    } catch (_) {
+      if (!mounted) return;
+      if (_dismissForKeyChange()) return;
+      setState(() => _error = l10n.syncCloudArchiveFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    final l10n = AppLocalizations.of(context);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (widget.reset) {
+        await widget.sync.startNewSync();
+      } else {
+        await widget.sync.setPasswordBackup(null);
+      }
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (!mounted) return;
+      if (_dismissForKeyChange()) return;
+      setState(() {
+        _confirmation.clear();
+        _saved = false;
+        _busy = false;
+        _error = widget.reset ? l10n.syncResetFailed : l10n.syncKeyBackupFailed;
+      });
+    }
+  }
+
+  bool _dismissForKeyChange() {
+    if (widget.sync.lastError != 'sync_key_conflict') return false;
+    Navigator.pop(context, false);
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _confirmation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final reset = widget.reset;
+    final colors = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        scrollable: true,
+        title: Text(reset ? l10n.syncResetAction : l10n.syncKeyRemove),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(reset ? l10n.syncResetBody : l10n.syncKeyRemoveHint),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: _busy ? null : _download,
+              child: Text(l10n.syncCloudArchiveDownload),
+            ),
+            if (_saved) Text(l10n.syncCloudArchiveSaved),
+            if (reset)
+              TextField(
+                controller: _confirmation,
+                decoration: InputDecoration(labelText: l10n.syncResetConfirm),
+                autocorrect: false,
+                enableSuggestions: false,
+                enabled: !_busy,
+                onChanged: (_) => setState(() {}),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(_error!, style: TextStyle(color: colors.error)),
+              ),
+            if (_busy)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: reset && _saved
+                    ? SyncProgressIndicator(sync: widget.sync)
+                    : const LinearProgressIndicator(),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context, false),
+            child: Text(l10n.commonCancel),
+          ),
+          FilledButton(
+            onPressed: _canSubmit ? _submit : null,
+            style: reset
+                ? FilledButton.styleFrom(
+                    backgroundColor: colors.error,
+                    foregroundColor: colors.onError,
+                  )
+                : null,
+            child: Text(
+              reset ? l10n.syncResetAction : l10n.syncKeyRemoveAction,
+            ),
+          ),
         ],
       ),
     );

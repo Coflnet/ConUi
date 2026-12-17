@@ -307,8 +307,13 @@ class _HomeScreenState extends State<HomeScreen>
           }
           if (!sync.needsEncryptionPassword && sync.lastError == null) return const SizedBox.shrink();
           return MaterialBanner(
-            content: Text(sync.needsAccountConfirmation ? l10n.syncAccountChanged :
-                sync.needsEncryptionPassword ? l10n.homeSyncPasswordRequired : l10n.settingsSyncRecovery),
+            content: Text(switch (sync.lastError) {
+              'different_sync_account' => l10n.syncAccountChanged,
+              'sync_key_conflict' => l10n.syncKeyChanged,
+              _ => sync.needsEncryptionPassword
+                  ? l10n.homeSyncPasswordRequired
+                  : l10n.settingsSyncRecovery,
+            }),
             actions: [TextButton(
               onPressed: sync.isSyncing ? null : () => syncWithPrompts(context),
               child: Text(sync.needsEncryptionPassword ? l10n.syncUnlockAction : l10n.commonRetry),
