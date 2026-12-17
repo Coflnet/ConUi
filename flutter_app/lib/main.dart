@@ -24,6 +24,7 @@ void main() async {
   if (kIsWeb) await BrowserContextMenu.disableContextMenu();
 
   final invite = InviteLink.restore();
+  final createInvite = InviteLink.resumeCreation();
   final dbService = DatabaseService();
   final authService = AuthService();
   final appSettings = AppSettingsService();
@@ -46,7 +47,10 @@ void main() async {
   }
 
   final syncService = SyncService(dbService, authService);
-  final sharing = SharingService(authService, dbService, syncService, initialInvite: invite);
+  final sharing = SharingService(authService, dbService, syncService,
+      initialInvite: invite,
+      createInvite: createInvite && authService.isAuthenticated &&
+          !authService.signInFailed && !authService.signInUnavailable);
   syncService.syncSharedRecords = sharing.syncWhenReady;
 
   runApp(

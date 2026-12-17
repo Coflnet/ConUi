@@ -6,15 +6,22 @@ import 'package:flutter/material.dart';
 import 'package:zxing2/qrcode.dart';
 
 import '../l10n/gen/app_localizations.dart';
+import 'qr_payload.dart';
 import 'qr_scanner_android.dart'
     if (dart.library.js_interop) 'qr_scanner_web.dart';
 
-Future<String?> scanQr(BuildContext context) =>
-    Navigator.of(context)
-        .push<String>(MaterialPageRoute(builder: (_) => const _QrScanner()));
+Future<QrPayload?> scanQr(
+  BuildContext context,
+  String origin, {
+  required bool pairing,
+}) => Navigator.of(context).push<QrPayload>(
+  MaterialPageRoute(builder: (_) => _QrScanner(origin, pairing)),
+);
 
 class _QrScanner extends StatefulWidget {
-  const _QrScanner();
+  final String origin;
+  final bool pairing;
+  const _QrScanner(this.origin, this.pairing);
 
   @override
   State<_QrScanner> createState() => _QrScannerState();
@@ -25,6 +32,8 @@ class _QrScannerState extends State<_QrScanner> {
   QrCamera? _camera;
   Widget? _preview;
   bool _failed = false;
+  final _text = TextEditingController();
+  bool _invalid = false;
 
   @override
   void initState() {
@@ -72,24 +81,36 @@ class _QrScannerState extends State<_QrScanner> {
     } on FormatException {
       return;
     }
-    if (text.isNotEmpty) Navigator.of(context).pop(text);
+    if (_text.text.isEmpty && text.isNotEmpty) _submit(text);
+  }
+
+  void _submit(String text) {
+    final code = QrPayload.parse(text, widget.origin);
+    if (code == null) {
+      if (!_invalid) setState(() => _invalid = true);
+      return;
+    }
+    Navigator.of(context).pop(code);
   }
 
   @override
   void dispose() {
     _stop();
+    _text.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return PopScope<String>(
+    return PopScope<QrPayload>(
       onPopInvokedWithResult: (popped, _) {
         if (popped) _stop();
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(l10n.qrScan)),
+        appBar: AppBar(
+          title: Text(widget.pairing ? l10n.qrScan : l10n.qrAccept),
+        ),
         body: SafeArea(child: _body(l10n)),
       ),
     );
@@ -103,9 +124,31 @@ class _QrScannerState extends State<_QrScanner> {
         const SizedBox(height: 12),
         if (!_failed) Text(l10n.qrAim, textAlign: TextAlign.center),
         const SizedBox(height: 12),
-        OutlinedButton(
-          onPressed: () => Navigator.of(context).pop(''),
-          child: Text(l10n.qrPaste, textAlign: TextAlign.center),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: TextField(
+            controller: _text,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.go,
+            onSubmitted: _submit,
+            onChanged: (_) {
+              if (_invalid) setState(() => _invalid = false);
+            },
+            decoration: InputDecoration(
+              labelText: widget.pairing ? l10n.qrPaste : l10n.sharingPaste,
+              errorText: _invalid ? l10n.qrUnknown : null,
+              errorMaxLines: 4,
+              suffixIcon: IconButton(
+                tooltip: widget.pairing
+                    ? l10n.commonSave
+                    : l10n.sharingContinue,
+                icon: const Icon(Icons.arrow_forward),
+                onPressed: () => _submit(_text.text),
+              ),
+            ),
+          ),
         ),
       ],
     ),

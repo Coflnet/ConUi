@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:relationship_manager/services/auth_service.dart';
 import 'package:relationship_manager/services/sync_service.dart';
+import 'package:relationship_manager/sharing/qr_display.dart';
 import 'package:relationship_manager/sharing/sharing_screen.dart';
 import 'package:relationship_manager/sharing/sharing_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -62,7 +65,9 @@ void main() {
     );
     expect(reads, 2);
     expect(find.text('Contact technical support'), findsNothing);
-    expect(find.text('Scan QR code'), findsOneWidget);
+    expect(find.text('Invite someone'), findsOneWidget);
+    expect(find.text('Accept invitation'), findsOneWidget);
+    expect(find.text('Scan QR code'), findsNothing);
   });
 
   testWidgets(
@@ -129,6 +134,7 @@ void main() {
   ) async {
     var offline = true;
     final writes = <String>[];
+    final invited = (await tester.runAsync(() async => Completer<void>()))!;
     await openSharing(
       tester,
       MockClient((r) async {
@@ -139,22 +145,42 @@ void main() {
             return http.Response('{"mode":"empty"}', 200);
           case '/api/sharing':
             return http.Response(_shares, 200);
-          case '/api/sharing/records/updates':
-            return http.Response('{"generations":{},"records":[]}', 200);
+          case '/api/sharing/invites':
+            invited.complete();
+            return http.Response('{"status":"invited"}', 200);
           default:
             throw StateError('Unexpected request');
         }
       }),
     );
-    await tester.tap(find.text('Share with someone else'));
+    // The resumed invitation encrypts its keys on real worker isolates.
+    await tester.runAsync(() async {
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Invite someone'),
+          )
+          .onPressed!();
+      await Future<void>.delayed(Duration.zero);
+    });
     await tester.pumpAndSettle();
     expect(find.textContaining('couldn’t check your sync key'), findsOneWidget);
     expect(find.text('Contact technical support'), findsOneWidget);
     expect(writes, isEmpty);
     offline = false;
     await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await invited.future.timeout(const Duration(seconds: 10));
+      await Future<void>.delayed(Duration.zero);
+    });
     await tester.pumpAndSettle();
-    expect(find.text('Expected email (optional)'), findsOneWidget);
-    expect(writes, ['/api/sync/key', '/api/sharing/records/updates']);
+    expect(find.text('Email address (optional)'), findsOneWidget);
+    expect(find.text('Share link'), findsOneWidget);
+    final link = Uri.parse(
+      tester.widget<QrDisplay>(find.byType(QrDisplay)).text,
+    );
+    expect(link.pathSegments.first, 'invite');
+    expect(link.fragment, hasLength(43));
+    expect(writes, ['/api/sync/key', '/api/sharing/invites']);
   });
 }

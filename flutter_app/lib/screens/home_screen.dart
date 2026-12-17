@@ -75,9 +75,10 @@ class _HomeScreenState extends State<HomeScreen>
     // Delay sync to after the first frame to avoid calling notifyListeners during build
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncOnStart();
-      final invite = context.read<SharingService?>()?.initialInvite;
-      if (invite != null) {
-        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SharingScreen(invite: invite)));
+      final sharing = context.read<SharingService?>();
+      if (sharing != null && (sharing.initialInvite != null || sharing.createInvite)) {
+        Navigator.push(context, MaterialPageRoute<void>(builder: (_) =>
+            SharingScreen(invite: sharing.initialInvite, createInvite: sharing.createInvite)));
       }
     });
   }

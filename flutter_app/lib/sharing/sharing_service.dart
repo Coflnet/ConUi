@@ -22,8 +22,9 @@ class SharingService extends ChangeNotifier {
   final DatabaseService db;
   final SyncService sync;
   final InviteLink? initialInvite;
+  final bool createInvite;
   SharingService(this.auth, this.db, this.sync,
-      {this.initialInvite, RecordingFileStore? recordings})
+      {this.initialInvite, this.createInvite = false, RecordingFileStore? recordings})
       : _recordings = recordings ?? createRecordingFileStore() {
     auth.addListener(_identityChanged);
     db.addListener(_queueSync);
@@ -243,8 +244,7 @@ class SharingService extends ChangeNotifier {
         .url(auth.baseUrl);
   }
 
-  Future<({Uri uri, ShareGrant grant})> invite(String? email,
-      {bool sendEmail = false}) async {
+  Future<({Uri uri, ShareGrant grant})> invite() async {
     final id = const Uuid().v4();
     final secret = ShareCrypto.newKey();
     final key = ShareCrypto.deriveShareKey(secret, id);
@@ -253,12 +253,18 @@ class SharingService extends ChangeNotifier {
       'id': id,
       'permission': 'view',
       'returnAccountKey': await _returnEnvelope(id, secret),
-      'expectedEmail': email,
       'ownerKey': envelope,
       'keyProof': ShareCrypto.keyProof(key),
-      if (sendEmail) 'emailSecret': ShareCrypto.encodeKey(secret),
     }));
     return (uri: InviteLink(id, secret).url(auth.baseUrl), grant: grant);
+  }
+
+  Future<bool> inviteByEmail(Uri link, String email) async {
+    final response = await _request('/invites/${link.pathSegments.last}/email', {
+      'expectedEmail': email,
+      if (emailAvailable) 'emailSecret': link.fragment,
+    });
+    return response['emailDeliveryFailed'] != true;
   }
 
   Future<Map<String, dynamic>> preview(String id) async =>
