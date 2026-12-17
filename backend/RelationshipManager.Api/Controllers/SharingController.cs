@@ -55,6 +55,12 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
     });
 
     [EnableRateLimiting("share-invitations")]
+    [HttpPost("invites/{invite:guid}/email")]
+    [RequireSyncKey]
+    public Task<IActionResult> SetInviteEmail(Guid invite, SetShareInviteEmail request) =>
+        Run(async actor => new { EmailDeliveryFailed = await sharing.SetInviteEmail(actor, invite, request) });
+
+    [EnableRateLimiting("share-invitations")]
     [HttpGet("invites/{invite:guid}")]
     public Task<IActionResult> Preview(Guid invite, [FromQuery] bool identifyOwner = false) =>
         Run(async actor => await sharing.Preview(invite, actor, VerifiedEmail, identifyOwner));

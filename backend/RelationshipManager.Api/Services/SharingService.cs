@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Mail;
 using System.Security.Cryptography;
@@ -53,6 +54,12 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
                 Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(supplied!))) throw Denied();
     }
 
+    private static void EnsureEmailAvailable(IEnumerable<SharingGrant> open, string email)
+    {
+        if (open.Any(grant => string.Equals(grant.RecipientEmail ?? grant.ExpectedEmail, email, StringComparison.OrdinalIgnoreCase)))
+            throw Conflict("share_already_exists");
+    }
+
     public async Task<SharingGrant> Invite(Guid owner, CreateShareInvite request, string? ownerName = null)
     {
         var email = request.ExpectedEmail?.Trim();
@@ -71,8 +78,7 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
             if (state.Grants.TryGetValue(request.Id, out var prior)) return prior;
             var now = clock.GetUtcNow();
             var open = state.Grants.Values.Where(g => IsOpen(g, now)).ToList();
-            if (email != null && open.Any(grant => string.Equals(grant.RecipientEmail ?? grant.ExpectedEmail, email, StringComparison.OrdinalIgnoreCase)))
-                throw Conflict("share_already_exists");
+            if (email != null) EnsureEmailAvailable(open, email);
             var count = open.Count;
             if (count >= MaxRecipients) throw Conflict("share_capacity");
             var created = new SharingGrant
@@ -97,6 +103,52 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
             catch (SmtpException) { grant.EmailDeliveryFailed = true; }
         }
         return grant;
+    }
+
+    public async Task<bool> SetInviteEmail(Guid owner, Guid invite, SetShareInviteEmail request)
+    {
+        if (request.ExpectedEmail?.Trim() is not { } email || !ValidEmail(email)) throw Invalid();
+
+        string? proof = null;
+        if (request.EmailSecret is { } secret)
+        {
+            Span<byte> decoded = stackalloc byte[32];
+            if (secret.Length != 43 || !Base64Url.TryDecodeFromChars(secret, decoded, out var length) ||
+                length != decoded.Length || Base64Url.EncodeToString(decoded) != secret) throw Invalid();
+            Span<byte> key = stackalloc byte[32];
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, decoded, key, salt: default,
+                info: Encoding.UTF8.GetBytes($"con:share:v1:{invite}"));
+            proof = Convert.ToHexStringLower(HMACSHA256.HashData(key, """["con:share:v1","invite-key-proof"]"""u8));
+            if (string.IsNullOrEmpty(configuration["Sharing:Smtp:Host"]))
+                throw new SharingException(503, "share_email_unavailable");
+        }
+
+        await Change(owner, state =>
+        {
+            var now = clock.GetUtcNow();
+            var grant = state.Grants.GetValueOrDefault(invite) ?? throw Missing();
+            if (grant.Status != "invited" || grant.Recipient != null || !IsOpen(grant, now)) throw Missing();
+            if (grant.ExpectedEmail != null && !string.Equals(grant.ExpectedEmail, email, StringComparison.OrdinalIgnoreCase))
+                throw Conflict("share_email_already_set");
+            EnsureEmailAvailable(state.Grants.Values.Where(other => other.Id != invite && IsOpen(other, now)), email);
+            if (proof != null)
+            {
+                if (grant.KeyProof == null) throw Denied();
+                VerifyProof(grant.KeyProof, proof);
+            }
+            grant.ExpectedEmail ??= email;
+            if (proof != null)
+            {
+                grant.Delivery = "email";
+                if (grant.ReturnId.HasValue) grant.ReturnDelivery = "email";
+            }
+            return true;
+        });
+
+        if (request.EmailSecret == null) return false;
+        try { await EmailInvite(email, invite, request.EmailSecret); }
+        catch (SmtpException) { return true; }
+        return false;
     }
 
     private async Task EmailInvite(string email, Guid invite, string secret)

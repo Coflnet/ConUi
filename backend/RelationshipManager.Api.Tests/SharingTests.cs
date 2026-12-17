@@ -1,6 +1,8 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using RelationshipManager.Api.Models;
@@ -28,6 +30,87 @@ public class SharingTests
 
     private static WriteSharedRecord Story(Guid id, Dictionary<Guid, string> wraps) =>
         new(id, "story", null, null, 0, 1, Ciphertext, Key, wraps);
+
+    [Test]
+    public async Task InviteEmailBindsExistingQrLinkAndRequiresTheOwnersSyncKey()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var owner = await factory.StartAsync();
+        using var recipient = new HttpClient { BaseAddress = owner.BaseAddress };
+        await Login(owner, "qr-owner", "owner@example.com");
+        await Login(recipient, "qr-recipient", "recipient@example.com");
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(owner);
+        await TestAuthHelper.RegisterRandomSyncKeyAsync(recipient);
+        var invite = Guid.NewGuid();
+        var path = $"/api/sharing/invites/{invite}";
+        var request = new SetShareInviteEmail("Recipient@example.com");
+        (await owner.PostAsJsonAsync("/api/sharing/invites", new CreateShareInvite(invite, "view", null, Key, null))).EnsureSuccessStatusCode();
+        var matchesBefore = await recipient.GetFromJsonAsync<JsonElement>(path);
+        Assert.That(matchesBefore.GetProperty("emailMatches").GetBoolean(), Is.True);
+
+        Assert.That((await recipient.PostAsJsonAsync(path + "/email", request)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        using var ownerWithoutKey = new HttpClient { BaseAddress = owner.BaseAddress };
+        ownerWithoutKey.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
+        Assert.That((await ownerWithoutKey.PostAsJsonAsync(path + "/email", request)).StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        using var response = await owner.PostAsJsonAsync(path + "/email", request);
+        response.EnsureSuccessStatusCode();
+        var delivery = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.That(delivery.GetProperty("emailDeliveryFailed").GetBoolean(), Is.False);
+
+        var preview = await recipient.GetFromJsonAsync<JsonElement>(path);
+        Assert.That(preview.GetProperty("emailMatches").GetBoolean(), Is.True);
+        Assert.That(preview.GetProperty("id").GetGuid(), Is.EqualTo(invite));
+        (await owner.PostAsJsonAsync(path + "/email", new SetShareInviteEmail("recipient@EXAMPLE.com"))).EnsureSuccessStatusCode();
+        Assert.That((await owner.PostAsJsonAsync(path + "/email", new SetShareInviteEmail("someone-else@example.com"))).StatusCode,
+            Is.EqualTo(HttpStatusCode.Conflict));
+        (await recipient.PostAsJsonAsync(path + "/request", new RequestShareAccess(Key, false))).EnsureSuccessStatusCode();
+        Assert.That((await owner.PostAsJsonAsync(path + "/email", request)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
+    public async Task InviteEmailRejectsInvalidAddressesAndExistingShares()
+    {
+        var service = Create(new());
+        var invite = Guid.NewGuid();
+        var reserved = "recipient@example.com";
+        await service.Invite(_owner, new(Guid.NewGuid(), "view", reserved, Key, null));
+        await service.Invite(_owner, new(invite, "view", null, Key, null));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.SetInviteEmail(_owner, invite, new("not an email"))))!.Slug,
+            Is.EqualTo("invalid_share_request"));
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.SetInviteEmail(_owner, invite, new(reserved))))!.Slug,
+            Is.EqualTo("share_already_exists"));
+    }
+
+    [Test]
+    public async Task InviteEmailVerifiesTheLinkSecretBeforeAttemptingSmtp()
+    {
+        var store = new InMemorySharingStore();
+        using var smtp = new TcpListener(IPAddress.Loopback, 0);
+        smtp.Start();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Sharing:Smtp:Host"] = "127.0.0.1",
+            ["Sharing:Smtp:Port"] = ((IPEndPoint)smtp.LocalEndpoint).Port.ToString(),
+        }).Build();
+        var service = new SharingService(store, TimeProvider.System, config);
+        var invite = Guid.Parse("59f3f9c4-e5ab-4206-8470-b85f078c22bd");
+        // ShareCrypto's HKDF and HMAC with a synthetic secret containing bytes 0 through 31.
+        const string proof = "c6c802b431b1e8c2a9fe2271284b1ad7f38ebfa96630419b62e6afbd73c0767d";
+        var email = "recipient@example.com";
+        await service.Invite(_owner, new(invite, "view", null, Key, null, KeyProof: proof));
+        var wrongSecret = Base64Url.EncodeToString(new byte[32]);
+        Assert.That((await Assert.ThrowsAsync<SharingException>(() => service.SetInviteEmail(_owner, invite, new(email, wrongSecret))))!.Status,
+            Is.EqualTo(403));
+        Assert.That((await store.GetState(_owner)).Grants[invite].ExpectedEmail, Is.Null);
+        Assert.That(smtp.Pending(), Is.False);
+
+        var secret = Base64Url.EncodeToString(Enumerable.Range(0, 32).Select(value => (byte)value).ToArray());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var delivery = service.SetInviteEmail(_owner, invite, new(email, secret));
+        (await smtp.AcceptTcpClientAsync(timeout.Token)).Dispose();
+        Assert.That(await delivery.WaitAsync(timeout.Token), Is.True);
+        Assert.That((await store.GetState(_owner)).Grants[invite].ExpectedEmail, Is.EqualTo(email));
+    }
 
     [Test]
     public async Task InviteOwnerHintIsOptInAndDoesNotGrantAccess()

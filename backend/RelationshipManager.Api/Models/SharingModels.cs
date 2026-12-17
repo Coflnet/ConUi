@@ -70,6 +70,7 @@ public record RetainSharedContributions(Dictionary<Guid, string> Keys);
 public record StartShareRotation(Guid Id, string OwnerKey, string? KeyProof = null);
 public record CompleteShareRotation(Guid Id, Dictionary<Guid, string> Wraps);
 public record CreateShareInvite(Guid Id, string Permission, string? ExpectedEmail, string OwnerKey, string? EmailSecret, string? KeyProof = null, string? ReturnAccountKey = null);
+public record SetShareInviteEmail(string ExpectedEmail, string? EmailSecret = null);
 public record RequestShareAccess(string AccountKey, bool WouldSponsor, string? KeyProof = null, string? ReturnAccountKey = null, bool ShareBack = false);
 public record ChangeSharePermission(string Permission);
 public record ShareNotice(bool WouldSponsor);
