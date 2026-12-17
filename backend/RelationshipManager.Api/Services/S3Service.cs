@@ -14,6 +14,8 @@ public class S3UnavailableException : Exception
     }
 }
 
+public sealed record S3StoredObject(string Key, long Size, string ETag);
+
 public interface IS3Service
 {
     /// <summary>True when S3 configuration (endpoint/bucket/credentials) is present.</summary>
@@ -27,6 +29,9 @@ public interface IS3Service
     Task UploadAsync(string key, Stream data, string contentType = "application/octet-stream");
     Task<Stream?> DownloadAsync(string key);
     Task<Stream?> DownloadRangeAsync(string key, long offset, long length);
+    Task<IReadOnlyList<S3StoredObject>> ListObjectsAsync(string prefix, CancellationToken cancellationToken = default);
+    Task<Stream> DownloadSnapshotAsync(S3StoredObject item, CancellationToken cancellationToken);
+    Task DeletePrefixAsync(string prefix, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -38,6 +43,7 @@ public interface IS3Service
 public class S3Service : IS3Service
 {
     private readonly string? _bucket;
+    private readonly Protocol _protocol;
     private readonly Lazy<AmazonS3Client>? _client;
     private readonly ILogger<S3Service> _logger;
     private Task? _bucketEnsureTask;
@@ -66,6 +72,7 @@ public class S3Service : IS3Service
         }
 
         var usePathStyle = config.GetValue("S3:USE_PATH_STYLE", true);
+        _protocol = endpoint!.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? Protocol.HTTP : Protocol.HTTPS;
         _client = new Lazy<AmazonS3Client>(() =>
         {
             var s3Config = new AmazonS3Config
@@ -84,17 +91,17 @@ public class S3Service : IS3Service
         ?? throw new S3UnavailableException("S3 is not configured");
 
     /// <summary>Checks access to the preprovisioned bucket, at most once, the first time it is actually needed.</summary>
-    private async Task EnsureReadyAsync()
+    private async Task EnsureReadyAsync(CancellationToken cancellationToken = default)
     {
         if (!IsConfigured)
         {
             throw new S3UnavailableException("S3 is not configured");
         }
 
-        await _bucketEnsureLock.WaitAsync();
+        await _bucketEnsureLock.WaitAsync(cancellationToken);
         try
         {
-            _bucketEnsureTask ??= CheckBucketAccessAsync();
+            _bucketEnsureTask ??= CheckBucketAccessAsync(cancellationToken);
             await _bucketEnsureTask;
         }
         catch
@@ -109,14 +116,14 @@ public class S3Service : IS3Service
         }
     }
 
-    private async Task CheckBucketAccessAsync()
+    private async Task CheckBucketAccessAsync(CancellationToken cancellationToken)
     {
         try
         {
             // Object-scoped credentials can list this bucket without permission to list or create buckets.
-            await Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = _bucket, MaxKeys = 1 });
+            await Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = _bucket, MaxKeys = 1 }, cancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogError(ex, "S3 is not reachable");
             throw new S3UnavailableException("S3 is not reachable", ex);
@@ -132,6 +139,7 @@ public class S3Service : IS3Service
             Key = key,
             Expires = DateTime.UtcNow.Add(expiry),
             Verb = HttpVerb.PUT,
+            Protocol = _protocol,
             ContentType = "application/octet-stream"
         };
 
@@ -146,7 +154,8 @@ public class S3Service : IS3Service
             BucketName = _bucket,
             Key = key,
             Expires = DateTime.UtcNow.Add(expiry),
-            Verb = HttpVerb.GET
+            Verb = HttpVerb.GET,
+            Protocol = _protocol
         };
 
         return Client.GetPreSignedURL(request);
@@ -241,6 +250,92 @@ public class S3Service : IS3Service
         catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             return null;
+        }
+    }
+
+    public async Task<IReadOnlyList<S3StoredObject>> ListObjectsAsync(string prefix,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureReadyAsync(cancellationToken);
+        var result = new List<S3StoredObject>();
+        try
+        {
+            string? continuation = null;
+            do
+            {
+                var page = await Client.ListObjectsV2Async(new ListObjectsV2Request
+                {
+                    BucketName = _bucket, Prefix = prefix, ContinuationToken = continuation
+                }, cancellationToken);
+                foreach (var item in page.S3Objects ?? [])
+                {
+                    if (!item.Key.StartsWith(prefix, StringComparison.Ordinal) ||
+                        item.Size is not { } size || size < 0 || string.IsNullOrEmpty(item.ETag))
+                        throw new S3UnavailableException("Blob storage returned an invalid object listing.");
+                    result.Add(new(item.Key, size, item.ETag));
+                }
+                continuation = page.IsTruncated == true
+                    ? page.NextContinuationToken ?? throw new S3UnavailableException("Blob storage listing is incomplete.")
+                    : null;
+            } while (continuation is not null);
+            return result;
+        }
+        catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException)
+        {
+            throw new S3UnavailableException("Could not list encrypted blobs.", ex);
+        }
+    }
+
+    public async Task<Stream> DownloadSnapshotAsync(S3StoredObject item, CancellationToken cancellationToken)
+    {
+        await EnsureReadyAsync(cancellationToken);
+        try
+        {
+            var response = await Client.GetObjectAsync(new GetObjectRequest
+            {
+                BucketName = _bucket, Key = item.Key, EtagToMatch = item.ETag
+            }, cancellationToken);
+            if (response.ContentLength == item.Size && response.ETag == item.ETag)
+                return response.ResponseStream;
+            response.Dispose();
+            throw new S3UnavailableException("An encrypted blob changed while being exported.");
+        }
+        catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or HttpRequestException)
+        {
+            throw new S3UnavailableException("Could not download an encrypted blob from the snapshot.", ex);
+        }
+    }
+
+    public async Task DeletePrefixAsync(string prefix, CancellationToken cancellationToken = default)
+    {
+        if (!prefix.EndsWith('/') || !Guid.TryParseExact(prefix.AsSpan(0, prefix.Length - 1), "D", out _))
+            throw new ArgumentException("Expected a sync namespace prefix.", nameof(prefix));
+        await EnsureReadyAsync(cancellationToken);
+        try
+        {
+            while (true)
+            {
+                var page = await Client.ListObjectsV2Async(
+                    new ListObjectsV2Request { BucketName = _bucket, Prefix = prefix }, cancellationToken);
+                var objects = page.S3Objects ?? [];
+                if (objects.Count == 0)
+                {
+                    if (page.IsTruncated == true)
+                        throw new S3UnavailableException("Blob storage listing is incomplete.");
+                    return;
+                }
+                if (objects.Any(item => !item.Key.StartsWith(prefix, StringComparison.Ordinal)))
+                    throw new S3UnavailableException("Blob storage returned a key outside the sync namespace.");
+                await Client.DeleteObjectsAsync(new DeleteObjectsRequest
+                {
+                    BucketName = _bucket, Quiet = true,
+                    Objects = objects.Select(item => new KeyVersion { Key = item.Key }).ToList()
+                }, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (ex is Amazon.Runtime.AmazonServiceException or DeleteObjectsException or HttpRequestException)
+        {
+            throw new S3UnavailableException("Could not delete the encrypted blobs.", ex);
         }
     }
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -78,6 +79,7 @@ public class S3ServiceTests
             Assert.Multiple(() =>
             {
                 Assert.That(url.Host, Is.EqualTo(new Uri(endpoint).Host));
+                Assert.That(url.Scheme, Is.EqualTo(new Uri(endpoint).Scheme));
                 Assert.That(url.Port, Is.EqualTo(new Uri(endpoint).Port));
                 Assert.That(url.AbsolutePath, Is.EqualTo("/con-stories/user/person/a%20b%2B%25/%C3%BC.json"));
                 Assert.That(query["X-Amz-Algorithm"].ToString(), Is.EqualTo("AWS4-HMAC-SHA256"));
@@ -124,6 +126,79 @@ public class S3ServiceTests
         Assert.That(factory.ObjectRequests, Is.EqualTo(1));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.DownloadRangeAsync("key", long.MaxValue, 3));
         Assert.That(factory.ObjectRequests, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task SnapshotListsEveryPageAndReadsAndDeletesOnlyWithinNamespace()
+    {
+        var prefix = $"{Guid.NewGuid()}/";
+        var http = new NamespaceHttpClientFactory(prefix);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["S3:ENDPOINT"] = "https://synthetic.eu.r2.cloudflarestorage.com",
+            ["S3:ACCESS_KEY"] = "synthetic-key",
+            ["S3:SECRET_KEY"] = "synthetic-secret",
+            ["S3:BUCKET"] = "con-stories"
+        }).Build();
+        var service = new S3Service(config, NullLogger<S3Service>.Instance, http);
+        var listed = await service.ListObjectsAsync(prefix);
+        Assert.That(listed.Select(item => item.Key), Is.EqualTo(new[] { prefix + "history", prefix + "pack" }));
+        await using var blob = await service.DownloadSnapshotAsync(listed[0], default);
+        Assert.That(blob.ReadByte(), Is.EqualTo(0xBE));
+
+        await Assert.ThrowsAsync<S3UnavailableException>(() =>
+            service.DownloadSnapshotAsync(listed[0] with { ETag = "\"stale\"" }, default));
+        await service.DeletePrefixAsync(prefix);
+        Assert.That(http.Deleted, Is.EqualTo(listed.Select(item => item.Key)));
+        Assert.That(await service.ListObjectsAsync(prefix), Is.Empty);
+    }
+
+    private sealed class NamespaceHttpClientFactory(string prefix) : Amazon.Runtime.HttpClientFactory
+    {
+        private const string ETag = "\"b2bb8775b7d5bf59c36c8637293a4602\"";
+        public List<string> Deleted { get; } = [];
+        public override HttpClient CreateHttpClient(Amazon.Runtime.IClientConfig clientConfig) => new(new NamespaceHandler(this, prefix));
+        public override bool UseSDKHttpClientCaching(Amazon.Runtime.IClientConfig clientConfig) => false;
+
+        private sealed class NamespaceHandler(NamespaceHttpClientFactory owner, string prefix) : HttpMessageHandler
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                var query = QueryHelpers.ParseQuery(request.RequestUri!.Query);
+                if (query.ContainsKey("max-keys"))
+                    return Xml("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
+                if (query.ContainsKey("list-type"))
+                {
+                    Assert.That(query["prefix"].ToString(), Is.EqualTo(prefix));
+                    var remaining = new[] { prefix + "history", prefix + "pack" }.Except(owner.Deleted).ToArray();
+                    var token = query.ContainsKey("continuation-token");
+                    var next = !token && remaining.Length > 1;
+                    var key = remaining.Skip(token ? 1 : 0).FirstOrDefault();
+                    var contents = key is null ? "" : $"<Contents><Key>{key}</Key><Size>1</Size><ETag>{ETag}</ETag></Contents>";
+                    return Xml($"<ListBucketResult><IsTruncated>{next.ToString().ToLowerInvariant()}</IsTruncated>" +
+                        $"{(next ? "<NextContinuationToken>page2</NextContinuationToken>" : "")}{contents}</ListBucketResult>");
+                }
+                if (request.Method == HttpMethod.Post)
+                {
+                    Assert.That(query.ContainsKey("delete"), Is.True);
+                    var xml = XDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                    owner.Deleted.AddRange(xml.Descendants().Where(node => node.Name.LocalName == "Key").Select(node => node.Value));
+                    return Xml("<DeleteResult />");
+                }
+                Assert.That(request.RequestUri.AbsolutePath, Is.EqualTo($"/con-stories/{prefix}history"));
+                if (request.Headers.IfMatch.Single().Tag != ETag)
+                    return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([0xBE]), Headers = { ETag = new(ETag) }
+                };
+            }
+
+            private static HttpResponseMessage Xml(string body) => new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/xml")
+            };
+        }
     }
 
     private sealed class RangeHttpClientFactory(string mode) : Amazon.Runtime.HttpClientFactory

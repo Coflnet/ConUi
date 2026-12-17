@@ -242,6 +242,9 @@ public class PackedSyncServiceTests
         public int Downloads { get; private set; }
         public int Uploads { get; private set; }
         public bool FailUpload { get; set; }
+        public Func<Task>? BeforeUpload { get; set; }
+        public Func<Task>? BeforeDeletePrefix { get; set; }
+        public Func<S3StoredObject, Stream>? OpenSnapshot { get; set; }
         public bool IsConfigured => true;
         public Task<string> GetUploadUrlAsync(string key, TimeSpan expiry) => Task.FromResult("https://storage.test/" + key);
         public Task<string> GetDownloadUrlAsync(string key, TimeSpan expiry) => Task.FromResult("https://storage.test/" + key);
@@ -251,6 +254,7 @@ public class PackedSyncServiceTests
         public async Task UploadAsync(string key, Stream data, string contentType = "application/octet-stream")
         {
             if (FailUpload) throw new S3UnavailableException("test storage unavailable");
+            if (BeforeUpload is not null) await BeforeUpload();
             Uploads++;
             using var buffer = new MemoryStream();
             await data.CopyToAsync(buffer);
@@ -264,5 +268,28 @@ public class PackedSyncServiceTests
         public Task<Stream?> DownloadRangeAsync(string key, long offset, long length)
             => Task.FromResult<Stream?>(Objects.TryGetValue(key, out var bytes)
                 ? new MemoryStream(bytes.AsSpan((int)offset, (int)length).ToArray()) : null);
+
+        private static S3StoredObject Describe(string key, byte[] bytes) =>
+            new(key, bytes.LongLength, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+
+        public Task<IReadOnlyList<S3StoredObject>> ListObjectsAsync(string prefix,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<S3StoredObject>>(Objects
+                .Where(item => item.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .Select(item => Describe(item.Key, item.Value)).ToList());
+
+        public async Task<Stream> DownloadSnapshotAsync(S3StoredObject item, CancellationToken cancellationToken)
+        {
+            if (!Objects.TryGetValue(item.Key, out var bytes) || Describe(item.Key, bytes) != item)
+                throw new S3UnavailableException("Test snapshot object is stale.");
+            return OpenSnapshot?.Invoke(item) ?? (await DownloadAsync(item.Key))!;
+        }
+
+        public async Task DeletePrefixAsync(string prefix, CancellationToken cancellationToken = default)
+        {
+            if (BeforeDeletePrefix is not null) await BeforeDeletePrefix();
+            foreach (var key in Objects.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+                Objects.Remove(key);
+        }
     }
 }
