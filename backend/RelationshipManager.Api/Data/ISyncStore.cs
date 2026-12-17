@@ -20,6 +20,7 @@ public interface ISyncStore
     Task UpsertUserObjectAsync(UserObject userObject);
     Task<bool> HasLiveObjectsAsync(Guid userId);
 
+    void EnsureSyncKeySchema();
     Task<SyncKeyRegistration?> GetSyncKeyAsync(Guid userId);
     Task<bool> TryRegisterSyncKeyAsync(Guid userId, string keyId, bool legacy);
     Task<bool> TrySetSyncKeyBackupAsync(Guid userId, string keyId, string? wrappedKey,

@@ -16,13 +16,15 @@ namespace RelationshipManager.Api.Controllers;
 public class HealthController : ControllerBase
 {
     private readonly ICassandraConnection _cassandra;
+    private readonly ISyncStore _sync;
     private readonly IS3Service _s3;
     private readonly ITranscriptionService _transcription;
     private readonly ReadinessFailureLog _failureLog;
 
-    public HealthController(ICassandraConnection cassandra, IS3Service s3, ITranscriptionService transcription, ReadinessFailureLog failureLog)
+    public HealthController(ICassandraConnection cassandra, IS3Service s3, ITranscriptionService transcription, ReadinessFailureLog failureLog, ISyncStore sync)
     {
         _cassandra = cassandra;
+        _sync = sync;
         _s3 = s3;
         _transcription = transcription;
         _failureLog = failureLog;
@@ -56,6 +58,8 @@ public class HealthController : ControllerBase
         try
         {
             await _cassandra.PingAsync(HttpContext.RequestAborted);
+            // Keep the previous replica serving if this release cannot migrate the sync tables.
+            _sync.EnsureSyncKeySchema();
             return true;
         }
         catch (Exception ex)

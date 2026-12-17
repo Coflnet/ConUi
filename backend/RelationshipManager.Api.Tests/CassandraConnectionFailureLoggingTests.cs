@@ -78,7 +78,7 @@ public class CassandraConnectionFailureLoggingTests
     private static HealthController Controller(ICassandraConnection cassandra, ReadinessFailureLog failureLog)
     {
         var s3 = new S3Service(new ConfigurationBuilder().Build(), NullLogger<S3Service>.Instance);
-        return new HealthController(cassandra, s3, new FakeTranscriptionService(), failureLog)
+        return new HealthController(cassandra, s3, new FakeTranscriptionService(), failureLog, new InMemorySyncStore())
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };

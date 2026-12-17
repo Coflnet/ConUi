@@ -133,6 +133,7 @@ public class CassandraSyncStore : ISyncStore
         return objects.Any(e => !e.IsDeleted && !string.IsNullOrEmpty(e.S3Key));
     }
 
+    public void EnsureSyncKeySchema() => _ = _syncKeysSession.Value;
     public async Task<SyncKeyRegistration?> GetSyncKeyAsync(Guid userId)
     {
         var rows = await _syncKeysSession.Value.ExecuteAsync(
