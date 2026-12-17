@@ -33,6 +33,7 @@ dependencies:
   file_selector: ^1.1.0
   flutter_file_dialog: ^3.3.6
   share_plus: ^13.3.1
+  url_launcher: ^6.3.3
   qr_flutter: ^4.1.0
   zxing2: ^0.2.4
   camera_android_camerax: ^0.7.1+2

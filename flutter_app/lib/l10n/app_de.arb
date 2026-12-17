@@ -936,5 +936,14 @@
   "sharingAttachmentsScope": "Diese Anhänge sind für alle sichtbar, die die Geschichte lesen können.",
   "sharingRekey": "Schlüssel per QR-Code erneuern",
   "sharingFinishRekey": "Neuen Freigabeschlüssel bestätigen",
-  "sharingEmailUnavailable": "Der E-Mail-Versand ist fehlgeschlagen. Du kannst den Einladungslink kopieren."
+  "sharingEmailUnavailable": "Der E-Mail-Versand ist fehlgeschlagen. Du kannst den Einladungslink kopieren.",
+  "supportReportTitle": "Technischen Support kontaktieren",
+  "supportReportSubject": "Fehlerbericht zu Con",
+  "supportReportInstructions": "Prüfe den Bericht und öffne einen E-Mail-Entwurf. Wenn sich deine E-Mail-App nicht öffnet, kopiere den Bericht in eine E-Mail.",
+  "supportReportBody": "Ich konnte diese Aktion in Con nicht abschließen.\n\nAktion\n{operation}\n\nFehler\n{reason}\n\nPlattform\n{platform}\n\nZeitpunkt (UTC)\n{time}\n\nWeitere Angaben\n",
+  "supportReportCopy": "Bericht kopieren",
+  "supportReportCopied": "Bericht kopiert.",
+  "supportReportSelect": "Wähle den Berichtstext aus, um ihn manuell zu kopieren.",
+  "supportReportOpenEmail": "E-Mail-Entwurf öffnen",
+  "supportReportLaunchFailed": "Die E-Mail-App konnte nicht geöffnet werden. Kopiere den Bericht und sende ihn über dein E-Mail-Konto."
 }

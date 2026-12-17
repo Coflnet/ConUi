@@ -1125,5 +1125,22 @@
   "sharingAttachmentsScope": "These attachments will be visible to everyone who can read the story.",
   "sharingRekey": "Re-key by QR code",
   "sharingFinishRekey": "Approve new sharing key",
-  "sharingEmailUnavailable": "Email delivery failed. You can still copy the invitation link."
+  "sharingEmailUnavailable": "Email delivery failed. You can still copy the invitation link.",
+  "supportReportTitle": "Contact technical support",
+  "supportReportSubject": "Con problem report",
+  "supportReportInstructions": "Review the report and open an email draft. If your email app doesn’t open, copy the report into an email.",
+  "supportReportBody": "I couldn’t complete the following action in Con.\n\nAction\n{operation}\n\nError\n{reason}\n\nPlatform\n{platform}\n\nTime (UTC)\n{time}\n\nAdditional details\n",
+  "@supportReportBody": {
+    "placeholders": {
+      "operation": {"type": "String"},
+      "reason": {"type": "String"},
+      "platform": {"type": "String"},
+      "time": {"type": "String"}
+    }
+  },
+  "supportReportCopy": "Copy report",
+  "supportReportCopied": "Report copied.",
+  "supportReportSelect": "Select the report text to copy it manually.",
+  "supportReportOpenEmail": "Open email draft",
+  "supportReportLaunchFailed": "Couldn’t open an email app. Copy the report to send it from your email account."
 }
