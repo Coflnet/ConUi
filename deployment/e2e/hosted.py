@@ -57,8 +57,8 @@ def fake_photo(path):
 
 
 @contextmanager
-def chromium(args, output):
-    directory = tempfile.mkdtemp(prefix='con-e2e-browser-')
+def chromium(args, output, *, profile_root=None):
+    directory = tempfile.mkdtemp(prefix='con-e2e-browser-', dir=profile_root)
     try:
         profile = Path(directory) / 'profile'
         audio = args.audio_fixture.resolve() if args.audio_fixture else Path(directory) / 'input.wav'
@@ -146,12 +146,12 @@ def field(page, label, value):
     expect(target).to_have_value(value)
 
 
-def settings(page):
+def settings(page, *, english=False):
     global PHASE
     PHASE = 'UI settings'
     # The app's settings IconButton currently has no accessible label.
     page.mouse.click(page.viewport_size['width'] - 28, 28)
-    expect(page.get_by_text('Einstellungen', exact=True)).to_be_visible()
+    expect(page.get_by_text('Settings' if english else 'Einstellungen', exact=True)).to_be_visible()
 
 
 def back(page):
@@ -160,19 +160,21 @@ def back(page):
     page.get_by_role('button', name=re.compile('Back|Zurück')).first.click(force=True)
 
 
-def api(page, token, path, method='GET', body=None):
+def api(page, token, path, method='GET', body=None, *, sync_key=None):
     global PHASE
     PHASE = 'API: ' + method + ' ' + path
-    result = page.evaluate("""async ({token,path,method,body}) => {
-      const r = await fetch(path, {method, headers: {'Authorization':'Bearer '+token,
-        'Content-Type':'application/json'}, body: body === null ? undefined : JSON.stringify(body)});
+    result = page.evaluate("""async ({token,path,method,body,syncKey}) => {
+      const headers = {'Content-Type':'application/json'};
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      if (syncKey) headers['X-Con-Sync-Key'] = syncKey;
+      const r = await fetch(path, {method, headers, body: body === null ? undefined : JSON.stringify(body)});
       return {status:r.status, contentType:r.headers.get('Content-Type'), body:await r.json().catch(()=>null)};
-    }""", {'token': token, 'path': path, 'method': method, 'body': body})
+    }""", {'token': token, 'path': path, 'method': method, 'body': body, 'syncKey': sync_key})
     print(f"API check: {method} {path} HTTP {result['status']} ({result['contentType']})", flush=True)
     return result
 
 
-def login(page, origin, user):
+def login(page, origin, user, *, english=False):
     global PHASE
     PHASE = 'PKCE login: open app'
     captured = {}
@@ -183,9 +185,9 @@ def login(page, origin, user):
     try:
         page.goto(origin)
         semantics(page)
-        click(page, 'Einstellungen')
-        open_item(page, 'Mit Ihrem Konto anmelden')
-        click(page, 'Mit E-Mail anmelden')
+        click(page, 'Settings' if english else 'Einstellungen')
+        open_item(page, 'Sign in with your account' if english else 'Mit Ihrem Konto anmelden')
+        click(page, 'Sign in with email' if english else 'Mit E-Mail anmelden')
         PHASE = 'PKCE login: wait for Keycloak'
         page.wait_for_url(re.compile(r'^https://(?:auth\.coflnet\.com|app\.rfind\.de)/auth/realms/con/'))
         PHASE = 'PKCE login: submit synthetic identity'
@@ -195,7 +197,7 @@ def login(page, origin, user):
         PHASE = 'PKCE login: consume callback'
         page.wait_for_url(origin.rstrip('/') + '/**')
         semantics(page)
-        expect(page.get_by_text('Karte', exact=True).last).to_be_visible()
+        expect(page.get_by_text('Map' if english else 'Karte', exact=True).last).to_be_visible()
         if not captured.get('token'):
             raise RuntimeError('Authenticated Con token was not observed')
         result = api(page, captured['token'], '/api/auth/me')

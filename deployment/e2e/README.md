@@ -84,6 +84,58 @@ exit status zero and `result.json` with `completed: true`, then verify temporary
 identity/token cleanup through the protected operator flow. A partial result or
 local run alone does not establish hosted completion.
 
+## Encrypted sync reset and recovery
+
+`sync_reset.py` runs the same workflow through isolated Chromium profiles
+on the local stack and on hosted Con. It imports synthetic portable backups
+through Settings so every story, participant and WAV has a known ID and checksum.
+The first device creates a sync key and password backup. Its next sync keeps that
+key, and a second device uses the original password to download and verify the
+cloud story.
+
+The device that starts the reset has two local stories and no copy of the old
+key. The harness checks that typing the confirmation still leaves the reset
+button disabled, then downloads the encrypted ZIP and checks its receipt,
+manifest, live object IDs and ciphertext, including packed metadata when enabled.
+It interrupts the first upload after a recording chunk commits, reopens the
+device, and verifies that the committed version is reused and all expected chunk
+IDs and story metadata arrive. A fresh device unlocks with the replacement
+password and verifies the downloaded WAVs byte for byte. The original device
+sees that its key changed, unlocks with the new password, and keeps its local
+story while receiving the replacement stories. Finally, the fresh device
+checks that a wrong password is rejected, then uses the original password
+to restore the encrypted ZIP alongside the
+replacement stories, with every original recording checksum intact. After it
+syncs, another fresh profile opens all the stories and recordings with the
+replacement password, verifying the restored records were encrypted with the
+replacement key for upload.
+
+For local verification, serve the Flutter web build from the disposable API
+on port 18087 with development auth and a disposable object store configured.
+Enable packed uploads to exercise the ZIP's packed-object path. The local
+run obtains a real dev-auth token for a new synthetic account.
+
+```sh
+sync_e2e_scratch=/run/media/ekwav/Data/codex-scratch/conui-sync
+mkdir -p "$sync_e2e_scratch"
+TMPDIR="$sync_e2e_scratch" python -B deployment/e2e/sync_reset.py \
+  --origin http://127.0.0.1:18087 --serve-directory flutter_app/build/web \
+  --output "$sync_e2e_scratch/local"
+```
+
+For hosted verification, use a fresh, protected fixture from the same
+Keycloak operator flow described above and clean up those temporary identities
+afterward. The harness checks that the account's sync store is empty before
+seeding it. Use a fresh fixture for each run. Keep the output directory private
+and use a new directory each time. It holds synthetic ZIPs and `result.json`.
+Require exit status zero and `completed: true` for the origin you tested.
+
+```sh
+TMPDIR="$sync_e2e_scratch" python -B deployment/e2e/sync_reset.py \
+  --origin https://con.coflnet.com --fixture "$sync_e2e_scratch/hosted-users.json" \
+  --output "$sync_e2e_scratch/hosted"
+```
+
 ## Anonymous recordings
 
 `anonymous.py` verifies the deployed guest transcription-seconds contract without
