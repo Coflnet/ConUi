@@ -34,6 +34,7 @@ public class TestWebApplicationFactory : IAsyncDisposable
     public InMemoryUserStore UserStore { get; } = new();
     public InMemorySyncStore SyncStore { get; } = new();
     public InMemorySharingStore SharingStore { get; } = new();
+    public InMemoryPairingStore PairingStore { get; set; } = new();
     public InMemoryTrainingSampleStore TrainingSampleStore { get; set; } = new();
     public FakeCassandraConnection CassandraConnection { get; } = new();
     public FakeFirebaseTokenVerifier FirebaseVerifier { get; } = new();
@@ -79,6 +80,7 @@ public class TestWebApplicationFactory : IAsyncDisposable
             builder.Services.AddSingleton<IUserStore>(UserStore);
             builder.Services.AddSingleton<ISyncStore>(SyncStore);
             builder.Services.AddSingleton<ISharingStore>(SharingStore);
+            builder.Services.AddSingleton<IPairingStore>(PairingStore);
             builder.Services.AddSingleton<ITrainingSampleStore>(TrainingSampleStore);
             builder.Services.AddSingleton<ICassandraConnection>(CassandraConnection);
             builder.Services.AddSingleton<IFirebaseTokenVerifier>(FirebaseVerifier);
