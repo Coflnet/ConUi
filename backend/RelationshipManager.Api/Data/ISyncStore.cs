@@ -22,7 +22,15 @@ public interface ISyncStore
 
     Task<SyncKeyRegistration?> GetSyncKeyAsync(Guid userId);
     Task<bool> TryRegisterSyncKeyAsync(Guid userId, string keyId, bool legacy);
-    Task<bool> TrySetSyncKeyBackupAsync(Guid userId, string keyId, string? wrappedKey);
+    Task<bool> TrySetSyncKeyBackupAsync(Guid userId, string keyId, string? wrappedKey,
+        string? expectedWrappedKey = null, bool requireEmpty = false);
+    Task<bool> TryStartSyncResetAsync(Guid userId, SyncKeyRegistration? current, string keyId, SyncVaultReset reset);
+    Task<bool> TryFinishSyncResetAsync(Guid userId, SyncKeyRegistration current);
+    Task DeleteVaultAsync(Guid namespaceId, bool preserveQuota);
+
+    Task<bool> TryAcquireSyncWriteLockAsync(Guid userId, Guid token);
+    Task<bool> RenewSyncWriteLockAsync(Guid userId, Guid token);
+    Task ReleaseSyncWriteLockAsync(Guid userId, Guid token);
 
     Task<UserDevice?> GetDeviceAsync(Guid userId, string deviceId);
     Task<List<UserDevice>> GetDevicesAsync(Guid userId);

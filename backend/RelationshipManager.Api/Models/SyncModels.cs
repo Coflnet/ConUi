@@ -17,6 +17,13 @@ public class SyncEntry
     public string Checksum { get; set; } = string.Empty; // SHA256 checksum for integrity
     public long Size { get; set; }
     public bool IsDeleted { get; set; }
+
+    internal SyncEntry ForUser(Guid userId)
+    {
+        var copy = (SyncEntry)MemberwiseClone();
+        copy.UserId = userId;
+        return copy;
+    }
 }
 
 /// <summary>
