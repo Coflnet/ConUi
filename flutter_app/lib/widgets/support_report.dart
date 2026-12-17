@@ -7,6 +7,17 @@ import '../l10n/gen/app_localizations.dart';
 
 const _supportAddress = 'support@coflnet.com';
 
+Widget supportReportButton(
+  BuildContext context,
+  String operation,
+  String reason,
+) => TextButton.icon(
+  onPressed: () =>
+      showSupportReport(context, operation: operation, reason: reason),
+  icon: const Icon(Icons.mail_outline),
+  label: Text(AppLocalizations.of(context).supportReportTitle),
+);
+
 /// Opens a report the user can review and send. Use fixed, safe descriptions
 /// for [operation] and [reason]. Keep exception messages and user data out.
 Future<void> showSupportReport(
@@ -28,7 +39,7 @@ Future<void> showSupportReport(
     path: _supportAddress,
     query:
         'subject=${Uri.encodeComponent(subject)}'
-        '&body=${Uri.encodeComponent(body)}',
+        '&body=${Uri.encodeComponent(body.replaceAll('\n', '\r\n'))}',
   );
   final draft = '$_supportAddress\n$subject\n\n$body';
   String? feedback;

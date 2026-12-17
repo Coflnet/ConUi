@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/gen/app_localizations.dart';
 import '../services/auth_service.dart';
+import 'support_report.dart';
 
 Future<bool> showAccountRequiredDialog(BuildContext context,
     {String? message, Future<bool> Function()? beforeSignIn}) async {
@@ -88,13 +89,16 @@ class _AccountRequiredDialogState extends State<_AccountRequiredDialog> {
             const Padding(
                 padding: EdgeInsets.only(top: 16),
                 child: LinearProgressIndicator()),
-          if (auth.signInUnavailable || auth.signInFailed)
+          if (auth.signInUnavailable || auth.signInFailed) ...[
             Padding(
               padding: const EdgeInsets.only(top: 16),
               child: Text(auth.signInUnavailable
                   ? l10n.loginAccountUnavailable
                   : l10n.loginAccountFailed),
             ),
+            supportReportButton(context, l10n.loginAccountButton,
+                auth.signInUnavailable ? 'sign_in_unavailable' : 'sign_in_failed'),
+          ],
           const SizedBox(height: 16),
           FilledButton(
               onPressed: disabled ? null : () => _signIn('google'),

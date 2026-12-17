@@ -53,7 +53,7 @@ void main() {
       expect(email!.scheme, 'mailto');
       expect(email!.path, 'support@coflnet.com');
       expect(email!.queryParameters['subject'], 'Fehlerbericht zu Con');
-      final body = email!.queryParameters['body']!;
+      final body = email!.queryParameters['body']!.replaceAll('\r\n', '\n');
       expect(body, contains('Aktion\nTeilen & synchronisieren'));
       expect(body, contains('Fehler\nHTTP 503'));
       expect(

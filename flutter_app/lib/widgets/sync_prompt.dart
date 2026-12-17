@@ -8,13 +8,43 @@ import '../l10n/gen/app_localizations.dart';
 import '../services/interaction_feedback.dart';
 import '../services/sync_service.dart';
 import 'account_required_dialog.dart';
+import 'support_report.dart';
 import 'sync_progress_indicator.dart';
 import 'sync_password_field.dart'
     if (dart.library.js_interop) 'sync_password_field_web.dart';
 
-Future<bool> syncWithPrompts(BuildContext context) async {
+Future<bool> syncWithPrompts(
+  BuildContext context, {
+  bool unlockOnly = false,
+}) async {
   final sync = context.read<SyncService>();
-  if (sync.isSyncing) return false;
+  if (sync.isSyncing) {
+    final finished = await showDialog<bool>(
+      context: context,
+      builder: (context) => ListenableBuilder(
+        listenable: sync,
+        builder: (context, _) {
+          if (!sync.isSyncing) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (context.mounted && ModalRoute.isCurrentOf(context) == true) {
+                Navigator.pop(context, true);
+              }
+            });
+          }
+          return AlertDialog(
+            content: SyncProgressIndicator(sync: sync),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(AppLocalizations.of(context).commonCancel),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (finished != true || !context.mounted) return false;
+  }
   if (sync.needsSignIn && !await showAccountRequiredDialog(context)) {
     return false;
   }
@@ -50,6 +80,9 @@ Future<bool> syncWithPrompts(BuildContext context) async {
     if (!context.mounted) return false;
   }
   bool success = false;
+  // Sharing only needs a verified account key. A pending recording upload
+  // should not prevent someone from creating an invitation or pairing.
+  if (ready && unlockOnly) return true;
   if (ready) {
     try {
       await sync.forceFullSync();
@@ -75,26 +108,57 @@ Future<bool> syncWithPrompts(BuildContext context) async {
         ) ??
         false;
   }
-  if (context.mounted && success) {
+  if (!context.mounted) return false;
+  if (unlockOnly && sync.isUnlocked && !sync.sessionExpired) return true;
+  if (success) {
     context.read<InteractionFeedback?>()?.play(FeedbackCue.success);
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(l10n.homeSyncComplete)));
-  } else if (context.mounted &&
-      !sync.needsEncryptionPassword &&
-      !sync.needsSignIn) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          keyChanged || sync.lastError == 'sync_key_conflict'
-              ? l10n.syncKeyChanged
-              : _syncError(l10n, sync, l10n.settingsSyncRecovery),
-        ),
-        action: SnackBarAction(
-          label: l10n.commonRetry,
-          onPressed: () => syncWithPrompts(context),
-        ),
-      ),
-    );
+  } else if (!sync.needsEncryptionPassword && !sync.needsSignIn) {
+    final code = sync.lastError ?? '';
+    final retry = sync.sessionExpired
+        ? await showAccountRequiredDialog(context, message: l10n.sessionExpired)
+        : await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              scrollable: true,
+              title: Text(ready ? l10n.homeSyncNow : l10n.syncUnlockTitle),
+              content: Text(
+                keyChanged || code == 'sync_key_conflict'
+                    ? l10n.syncKeyChanged
+                    : _syncError(
+                        l10n,
+                        sync,
+                        ready ? l10n.syncInterrupted : l10n.syncKeyCheckFailed,
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(l10n.commonCancel),
+                ),
+                supportReportButton(
+                  context,
+                  ready ? l10n.homeSyncNow : l10n.syncUnlockTitle,
+                  RegExp(r'^key_(lookup|registration)_http_[0-9]{3}$')
+                          .hasMatch(code)
+                      ? code
+                      : _syncError(
+                          l10n,
+                          sync,
+                          ready ? 'sync_failed' : 'key_unavailable',
+                        ),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(l10n.commonRetry),
+                ),
+              ],
+            ),
+          );
+    if (retry == true && context.mounted) {
+      return syncWithPrompts(context, unlockOnly: unlockOnly);
+    }
   }
   return success;
 }
@@ -250,7 +314,7 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
                       ),
                     ),
                 ],
-                if (_failed)
+                if (_failed) ...[
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Text(
@@ -260,6 +324,12 @@ class _UnlockSyncDialogState extends State<_UnlockSyncDialog> {
                       ),
                     ),
                   ),
+                  supportReportButton(
+                    context,
+                    l10n.syncUnlockTitle,
+                    _syncError(l10n, widget.sync, 'unlock_failed'),
+                  ),
+                ],
                 if (_busy)
                   Padding(
                     padding: const EdgeInsets.only(top: 16),
@@ -380,7 +450,9 @@ class _SyncArchiveDialogState extends State<_SyncArchiveDialog> {
         _busy = false;
         _error = widget.sync.lastError == 'sync_sharing_key_required'
             ? l10n.syncResetSharing
-            : widget.reset ? l10n.syncResetFailed : l10n.syncKeyBackupFailed;
+            : widget.reset
+            ? l10n.syncResetFailed
+            : l10n.syncKeyBackupFailed;
       });
     }
   }
@@ -427,11 +499,17 @@ class _SyncArchiveDialogState extends State<_SyncArchiveDialog> {
                 enabled: !_busy,
                 onChanged: (_) => setState(() {}),
               ),
-            if (_error != null)
+            if (_error != null) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(_error!, style: TextStyle(color: colors.error)),
               ),
+              supportReportButton(
+                context,
+                reset ? l10n.syncResetAction : l10n.syncKeyRemove,
+                _error!,
+              ),
+            ],
             if (_busy)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
