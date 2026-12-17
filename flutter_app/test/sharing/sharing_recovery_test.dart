@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:relationship_manager/services/auth_service.dart';
 import 'package:relationship_manager/services/sync_service.dart';
+import 'package:relationship_manager/sharing/invite_link.dart';
 import 'package:relationship_manager/sharing/qr_display.dart';
 import 'package:relationship_manager/sharing/sharing_screen.dart';
 import 'package:relationship_manager/sharing/sharing_service.dart';
@@ -23,6 +24,7 @@ Future<void> openSharing(
   WidgetTester tester,
   MockClient client, {
   String language = 'en',
+  InviteLink? invite,
 }) async {
   SharedPreferences.setMockInitialValues({
     'auth_token': 'private-token',
@@ -41,7 +43,10 @@ Future<void> openSharing(
         ChangeNotifierProvider.value(value: sync),
         ChangeNotifierProvider.value(value: service),
       ],
-      child: wrapLocalized(const SharingScreen(), locale: Locale(language)),
+      child: wrapLocalized(
+        SharingScreen(invite: invite),
+        locale: Locale(language),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -68,6 +73,29 @@ void main() {
     expect(find.text('Invite someone'), findsOneWidget);
     expect(find.text('Accept invitation'), findsOneWidget);
     expect(find.text('Scan QR code'), findsNothing);
+    await tester.tap(find.text('Add device'));
+    await tester.pumpAndSettle();
+    expect(find.text('Show pairing code'), findsOneWidget);
+    expect(find.text('Scan QR code'), findsOneWidget);
+    expect(reads, 2);
+  });
+
+  testWidgets('opening your own invitation offers device pairing', (
+    tester,
+  ) async {
+    const inviteId = 'c5383a31-7052-4ed8-bc15-133fd93ad137';
+    await openSharing(
+      tester,
+      MockClient((r) async {
+        expect(r.method, 'GET');
+        expect(r.url.path, '/api/sharing/invites/$inviteId');
+        return http.Response('{"slug":"share_own_invite"}', 404);
+      }),
+      invite: const InviteLink(inviteId, null),
+    );
+    expect(find.textContaining('This is your own invitation'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Scan QR code'), findsOneWidget);
+    expect(find.text('Request access'), findsNothing);
   });
 
   testWidgets(
@@ -176,6 +204,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Email address (optional)'), findsOneWidget);
     expect(find.text('Share link'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Add device'), findsOneWidget);
     final link = Uri.parse(
       tester.widget<QrDisplay>(find.byType(QrDisplay)).text,
     );

@@ -185,6 +185,12 @@ class _InviteDialogState extends State<InviteDialog> {
               Semantics(liveRegion: true, child: Text(_message!)),
             if (widget.grant?.premiumNotice == true)
               Text(l10n.sharingPremiumNote),
+            if (widget.grant != null)
+              TextButton.icon(
+                onPressed: _busy ? null : () => Navigator.pop(context, true),
+                icon: const Icon(Icons.devices),
+                label: Text(l10n.qrAdd),
+              ),
           ],
         ),
       ),

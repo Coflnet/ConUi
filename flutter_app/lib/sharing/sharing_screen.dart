@@ -91,7 +91,11 @@ Future<bool> _unlockForSharing(BuildContext context) async {
 class SharingScreen extends StatefulWidget {
   final InviteLink? invite;
   final bool createInvite;
-  const SharingScreen({super.key, this.invite, this.createInvite = false});
+  final bool devices;
+  const SharingScreen({super.key, this.invite, this.createInvite = false})
+      : devices = false;
+  const SharingScreen.devices({super.key})
+      : invite = null, createInvite = false, devices = true;
 
   @override
   State<SharingScreen> createState() => _SharingScreenState();
@@ -111,6 +115,7 @@ class _SharingScreenState extends State<SharingScreen> {
   void initState() {
     super.initState();
     _invite = widget.invite;
+    if (widget.devices) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_invite != null && !context.read<AuthService>().isAuthenticated) {
@@ -242,6 +247,11 @@ class _SharingScreenState extends State<SharingScreen> {
     }
   }
 
+  void _openDevices() {
+    Navigator.push(context, MaterialPageRoute<void>(
+        builder: (_) => const SharingScreen.devices()));
+  }
+
   Future<void> _scan({bool device = false}) async {
     final auth = context.read<AuthService>();
     if (device && !auth.isAuthenticated && !await _authenticate()) return;
@@ -286,11 +296,12 @@ class _SharingScreenState extends State<SharingScreen> {
     if (mounted && _error == null) await _load();
   }
 
-  Future<void> _showInvite(Uri link, [ShareGrant? grant]) {
+  Future<void> _showInvite(Uri link, [ShareGrant? grant]) async {
     final service = context.read<SharingService>();
-    return showDialog<void>(
+    final linkDevice = await showDialog<bool>(
         context: context,
         builder: (_) => InviteDialog(service: service, link: link, grant: grant));
+    if (linkDevice == true && mounted) await _pair();
   }
 
   Future<void> _showExisting(ShareGrant grant) async {
@@ -306,6 +317,10 @@ class _SharingScreenState extends State<SharingScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    if (widget.devices) return _devices(l10n);
+    if (_error case SharingFailure(code: 'share_own_invite')) {
+      return _devices(l10n, ownInvite: true);
+    }
     final service = context.watch<SharingService>();
     final authenticated = context.watch<AuthService>().isAuthenticated;
     final unlocked = context.watch<SyncService>().isUnlocked;
@@ -317,16 +332,6 @@ class _SharingScreenState extends State<SharingScreen> {
               child: Text(_invite == null ? l10n.sharingTitle : l10n.qrAccept),
             ),
             actions: [
-              if (_invite == null)
-                PopupMenuButton<bool>(
-                  tooltip: l10n.qrDevices,
-                  icon: const Icon(Icons.devices),
-                  onSelected: (add) => add ? _pair() : _scan(device: true),
-                  itemBuilder: (_) => [
-                    PopupMenuItem(value: true, child: Text(l10n.qrAdd)),
-                    PopupMenuItem(value: false, child: Text(l10n.qrScan)),
-                  ],
-                ),
               IconButton(
                   tooltip: l10n.commonRetry,
                   icon: const Icon(Icons.refresh),
@@ -350,6 +355,12 @@ class _SharingScreenState extends State<SharingScreen> {
                   onPressed: _scan,
                   icon: const Icon(Icons.qr_code_scanner),
                   label: Text(l10n.qrAccept),
+                ),
+                const Divider(height: 32),
+                OutlinedButton.icon(
+                  onPressed: _openDevices,
+                  icon: const Icon(Icons.devices),
+                  label: Text(l10n.qrAdd),
                 ),
               ]),
             )),
@@ -464,6 +475,38 @@ class _SharingScreenState extends State<SharingScreen> {
           ],
         ]));
   }
+
+  Widget _devices(AppLocalizations l10n, {bool ownInvite = false}) => Scaffold(
+    appBar: AppBar(title: Text(l10n.qrAdd)),
+    body: Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(l10n.qrOwnOnly),
+            const SizedBox(height: 8),
+            Text(ownInvite ? l10n.qrSameAccount : l10n.qrDeviceSteps),
+            const SizedBox(height: 16),
+            if (!ownInvite) ...[
+              FilledButton.icon(
+                onPressed: _pair,
+                icon: const Icon(Icons.qr_code),
+                label: Text(l10n.qrShowPairing),
+              ),
+              const SizedBox(height: 8),
+            ],
+            FilledButton.tonalIcon(
+              onPressed: () => _scan(device: true),
+              icon: const Icon(Icons.qr_code_scanner),
+              label: Text(l10n.qrScan),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _recovery(AppLocalizations l10n) {
     final error = _error!;
