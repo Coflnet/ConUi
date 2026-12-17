@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../l10n/gen/app_localizations.dart';
@@ -14,6 +13,10 @@ import '../services/sync_service.dart';
 import '../widgets/account_required_dialog.dart';
 import '../widgets/sync_prompt.dart';
 import 'invite_link.dart';
+import 'pairing_screen.dart' deferred as pairing;
+import 'qr_display.dart';
+import 'qr_payload.dart';
+import 'qr_scanner.dart' deferred as scanner;
 import 'sharing_models.dart';
 import 'sharing_service.dart';
 import 'shared_file_view.dart';
@@ -26,6 +29,9 @@ String sharingPermission(AppLocalizations l10n, String permission) =>
     };
 
 String sharingError(AppLocalizations l10n, Object error) => switch (error) {
+      SharingFailure(code: 'share_own_invite') => l10n.qrSameAccount,
+      SharingFailure(code: 'share_not_found') => l10n.qrInviteExpired,
+      SharingFailure(code: 'qr_load') => l10n.qrLoadError,
       SharingFailure(code: 'share_capacity') => l10n.sharingTooMany,
       SharingFailure(code: 'verified_email_required') =>
         l10n.sharingVerifyEmail,
@@ -88,6 +94,7 @@ class _SharingScreenState extends State<SharingScreen> {
         final service = context.read<SharingService>();
         if (!service.auth.isAuthenticated) return;
         if (_invite != null) {
+          _preview = null;
           final preview = await service.preview(_invite!.id);
           if (mounted) setState(() => _preview = preview);
         } else {
@@ -121,30 +128,60 @@ class _SharingScreenState extends State<SharingScreen> {
     });
   }
 
-  Future<void> _paste() async {
-    final l10n = AppLocalizations.of(context);
-    final text = await sharingTextDialog(context, l10n.sharingPaste);
-    if (!mounted || text == null) return;
-    final uri = Uri.tryParse(text);
-    final link = uri == null ? null : InviteLink.parse(uri);
-    if (link == null) {
-      showSharingError(context, const SharingFailure('share_not_found'));
+  Future<void> _pair([PairingCode? code]) async {
+    final service = context.read<SharingService>();
+    if (!service.auth.isAuthenticated &&
+        !await showAccountRequiredDialog(context)) {
       return;
     }
-    setState(() {
-      _invite = link;
-      _shareBack = false;
-      _preview = null;
-      _requested = false;
-    });
-    await _load();
+    if (!mounted) return;
+    if (code == null &&
+        !service.sync.isUnlocked &&
+        !await syncWithPrompts(context)) {
+      return;
+    }
+    try {
+      await pairing.loadLibrary();
+      if (mounted) await pairing.open(context, code);
+    } catch (_) {
+      if (mounted) showSharingError(context, const SharingFailure('qr_load'));
+    }
+  }
+
+  Future<void> _scan() async {
+    try {
+      await scanner.loadLibrary();
+      if (!mounted) return;
+      final text = await scanner.scanQr(context);
+      if (mounted && text != null) await _openCode(text);
+    } catch (_) {
+      if (mounted) showSharingError(context, const SharingFailure('qr_load'));
+    }
+  }
+
+  Future<void> _openCode([String scanned = '']) async {
+    final l10n = AppLocalizations.of(context);
+    final text = scanned.isEmpty
+        ? await sharingTextDialog(context, l10n.qrPaste, maxLines: 3)
+        : scanned;
+    if (!mounted || text == null) return;
+    final code = QrPayload.parse(text, context.read<AuthService>().baseUrl);
+    if (code is PairingCode) return _pair(code);
+    if (code is! InvitationCode) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l10n.qrUnknown)));
+      return;
+    }
+    await Navigator.push(context,
+        MaterialPageRoute<void>(builder: (_) => SharingScreen(invite: code.link)));
+    if (mounted) await _load();
   }
 
   Future<void> _newInvite(SharingService service) async {
     if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
     if (!mounted) return;
-    await service.refresh(publish: false);
-    if (!mounted) return;
+    await _run(() => service.refresh(publish: false));
+    if (!mounted || _error != null) return;
     final l10n = AppLocalizations.of(context);
     var sendEmail = false;
     var email = '';
@@ -205,16 +242,13 @@ class _SharingScreenState extends State<SharingScreen> {
   Future<void> _showInvite(AppLocalizations l10n, Uri uri) => showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-              title: Text(l10n.sharingInvite),
+              title: Text(l10n.qrPerson),
               content: SingleChildScrollView(
                   child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Semantics(
-                      label: l10n.sharingQr,
-                      child: ColoredBox(
-                          color: Colors.white,
-                          child: QrImageView(data: uri.toString(), size: 212))),
+                  Text(l10n.qrPersonHint),
+                  QrDisplay(uri.toString()),
                   const SizedBox(height: 12),
                   SelectableText(uri.toString()),
                 ],
@@ -258,17 +292,31 @@ class _SharingScreenState extends State<SharingScreen> {
             Text(sharingError(l10n, _error!),
                 style: TextStyle(color: Theme.of(context).colorScheme.error)),
           if (_requested) Text(l10n.sharingRequested),
+          if (_invite == null) ...[
+            ListTile(
+                leading: const Icon(Icons.qr_code_scanner),
+                title: Text(l10n.qrScan),
+                onTap: _busy ? null : authenticated ? _scan : _signIn),
+            ListTile(
+                leading: const Icon(Icons.content_paste),
+                title: Text(l10n.qrPaste),
+                onTap: _busy ? null : authenticated ? _openCode : _signIn),
+            const Divider(),
+          ],
           if (!authenticated) ...[
             ListTile(
                 leading: const Icon(Icons.login),
                 title: Text(l10n.loginAccountButton),
                 onTap: _busy ? null : _signIn),
-            if (_invite == null)
-              ListTile(
-                  leading: const Icon(Icons.link),
-                  title: Text(l10n.sharingPaste),
-                  onTap: _paste),
           ] else if (_invite != null) ...[
+            if (_error != null)
+              TextButton(
+                onPressed: () {
+                  InviteLink.clear();
+                  setState(() => _invite = null);
+                  _load();
+                },
+                child: Text(l10n.sharingTitle)),
             if (_invite!.secret == null) Text(l10n.sharingOpenAgain),
             if (preview != null) ...[
               Text(l10n.sharingCheckEmail),
@@ -309,6 +357,17 @@ class _SharingScreenState extends State<SharingScreen> {
                   child: Text(l10n.sharingAccept)),
             ],
           ] else ...[
+            ListTile(
+                leading: const Icon(Icons.devices),
+                title: Text(l10n.qrAdd),
+                subtitle: Text(l10n.qrOwnOnly),
+                onTap: _busy ? null : _pair),
+            ListTile(
+                leading: const Icon(Icons.person_add_alt_1),
+                title: Text(l10n.qrPerson),
+                subtitle: Text(l10n.qrPersonHint),
+                onTap: _busy ? null : () => _newInvite(service)),
+            const Divider(),
             if (!unlocked)
               ListTile(
                   leading: const Icon(Icons.lock_open),
@@ -318,14 +377,6 @@ class _SharingScreenState extends State<SharingScreen> {
                       await _load();
                     }
                   }),
-            ListTile(
-                leading: const Icon(Icons.person_add_alt_1),
-                title: Text(l10n.sharingInvite),
-                onTap: _busy ? null : () => _newInvite(service)),
-            ListTile(
-                leading: const Icon(Icons.link),
-                title: Text(l10n.sharingPaste),
-                onTap: _busy ? null : _paste),
             if (service.outgoing
                 .any((grant) => grant.status == 'requested')) ...[
               Text(l10n.sharingPending,

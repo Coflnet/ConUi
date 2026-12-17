@@ -250,7 +250,7 @@ class SharingService extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> preview(String id) async =>
-      await _request('/invites/$id');
+      await _request('/invites/$id?identifyOwner=true');
 
   Future<String> _returnEnvelope(String invite, Uint8List secret) {
     final context = 'return:$invite';
