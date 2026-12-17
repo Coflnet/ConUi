@@ -1,0 +1,160 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:relationship_manager/services/auth_service.dart';
+import 'package:relationship_manager/services/sync_service.dart';
+import 'package:relationship_manager/sharing/sharing_screen.dart';
+import 'package:relationship_manager/sharing/sharing_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/localized_app.dart';
+import '../support/test_database.dart';
+
+const _shares =
+    '{"outgoing":[],"incoming":[],"pendingCount":0,"keys":{},"preferencesRevision":0}';
+
+Future<void> openSharing(
+  WidgetTester tester,
+  MockClient client, {
+  String language = 'en',
+}) async {
+  SharedPreferences.setMockInitialValues({
+    'auth_token': 'private-token',
+    'user_id': 'private-user',
+  });
+  FlutterSecureStorage.setMockInitialValues({});
+  final db = createTestDatabaseService();
+  final auth = AuthService(httpClient: client);
+  await tester.runAsync(auth.initialize);
+  final sync = SyncService(db, auth);
+  final service = SharingService(auth, db, sync);
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: auth),
+        ChangeNotifierProvider.value(value: sync),
+        ChangeNotifierProvider.value(value: service),
+      ],
+      child: wrapLocalized(const SharingScreen(), locale: Locale(language)),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('a transient sharing read recovers once without prompting', (
+    tester,
+  ) async {
+    var reads = 0;
+    await openSharing(
+      tester,
+      MockClient((r) async {
+        if (r.url.path == '/api/sync/key') {
+          return http.Response('{"mode":"legacy"}', 200);
+        }
+        expect(r.method, 'GET');
+        if (++reads == 1) throw http.ClientException('private-network-error');
+        return http.Response(_shares, 200);
+      }),
+    );
+    expect(reads, 2);
+    expect(find.text('Contact technical support'), findsNothing);
+    expect(find.text('Scan QR code'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a rejected session opens sign-in instead of guessing connectivity',
+    (tester) async {
+      var calls = 0;
+      await openSharing(
+        tester,
+        MockClient((r) async {
+          calls++;
+          return http.Response('', 401);
+        }),
+        language: 'de',
+      );
+      expect(calls, 1);
+      expect(
+        find.textContaining('Deine Sitzung ist abgelaufen'),
+        findsOneWidget,
+      );
+      expect(find.text('Mit E-Mail anmelden'), findsOneWidget);
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+      expect(find.text('Technischen Support kontaktieren'), findsOneWidget);
+      expect(find.textContaining('Der Abgleich konnte nicht'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'persistent failure offers a sanitized report and retry clears the error',
+    (tester) async {
+      var reads = 0;
+      await openSharing(
+        tester,
+        MockClient((r) async {
+          if (r.url.path == '/api/sync/key') {
+            return http.Response('{"mode":"legacy"}', 200);
+          }
+          if (++reads <= 2) {
+            return http.Response('<html>private-details</html>', 503);
+          }
+          return http.Response(_shares, 200);
+        }),
+      );
+      expect(reads, 2);
+      await tester.tap(find.text('Contact technical support'));
+      await tester.pumpAndSettle();
+      final report = tester
+          .widget<SelectableText>(find.byType(SelectableText))
+          .data!;
+      expect(report, contains('support@coflnet.com'));
+      expect(report, contains('share_http_503'));
+      expect(report, isNot(contains('private')));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(reads, 3);
+      expect(find.text('Contact technical support'), findsNothing);
+    },
+  );
+
+  testWidgets('key retry resumes inviting without uploading unrelated data', (
+    tester,
+  ) async {
+    var offline = true;
+    final writes = <String>[];
+    await openSharing(
+      tester,
+      MockClient((r) async {
+        if (r.method == 'POST') writes.add(r.url.path);
+        switch (r.url.path) {
+          case '/api/sync/key':
+            if (offline) return http.Response('private-error', 503);
+            return http.Response('{"mode":"empty"}', 200);
+          case '/api/sharing':
+            return http.Response(_shares, 200);
+          case '/api/sharing/records/updates':
+            return http.Response('{"generations":{},"records":[]}', 200);
+          default:
+            throw StateError('Unexpected request');
+        }
+      }),
+    );
+    await tester.tap(find.text('Share with someone else'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('couldn’t check your sync key'), findsOneWidget);
+    expect(find.text('Contact technical support'), findsOneWidget);
+    expect(writes, isEmpty);
+    offline = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Expected email (optional)'), findsOneWidget);
+    expect(writes, ['/api/sync/key', '/api/sharing/records/updates']);
+  });
+}
