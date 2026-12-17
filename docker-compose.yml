@@ -74,7 +74,7 @@ services:
       - CASSANDRA__KEYSPACE=relationship_manager
       - CASSANDRA__USER=cassandra
       - CASSANDRA__PASSWORD=cassandra
-      - CASSANDRA__REPLICATION_CLASS=SimpleStrategy
+      - CASSANDRA__REPLICATION_CLASS=NetworkTopologyStrategy
       - CASSANDRA__REPLICATION_FACTOR=1
       - S3__ENDPOINT=http://minio:9000
       - S3__ACCESS_KEY=minioadmin
