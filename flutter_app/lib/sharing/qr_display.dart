@@ -18,7 +18,11 @@ class QrDisplay extends StatelessWidget {
       if (snapshot.connectionState != ConnectionState.done) {
         return const SizedBox(height: 260);
       }
-      return Semantics(label: l10n.sharingQr, child: image.render(text));
+      // AlertDialog measures its content before laying out the QR renderer.
+      return Semantics(
+        label: l10n.sharingQr,
+        child: SizedBox.square(dimension: 260, child: image.render(text)),
+      );
     },
   );
 }
