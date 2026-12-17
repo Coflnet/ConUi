@@ -21,7 +21,7 @@ public class SyncService
         _configuration = configuration;
     }
 
-    public async Task<SyncResponse> GetUpdatesAsync(Guid userId, SyncRequest request)
+    public async Task<SyncResponse> GetUpdatesAsync(Guid userId, SyncRequest request, Guid? accountId = null)
     {
         var updatedEntries = await _store.GetSyncEntriesAfterAsync(userId, request.LastSyncVersion);
 
@@ -38,16 +38,16 @@ public class SyncService
         // Update device sync info if device ID provided
         if (!string.IsNullOrEmpty(request.DeviceId))
         {
-            await UpdateDeviceSyncAsync(userId, request.DeviceId,
+            await UpdateDeviceSyncAsync(accountId ?? userId, request.DeviceId,
                 newEntries.Count > 0 ? newEntries.Max(e => e.Version) : request.LastSyncVersion);
         }
 
         // Get storage info
-        var storageInfo = await GetStorageInfoAsync(userId);
+        var storageInfo = await GetStorageInfoAsync(userId, accountId);
 
         return new SyncResponse
         {
-            Entries = newEntries,
+            Entries = accountId is { } owner && owner != userId ? newEntries.Select(e => e.ForUser(owner)).ToList() : newEntries,
             LatestVersion = newEntries.Count > 0 ? newEntries.Max(e => e.Version) : request.LastSyncVersion,
             StorageInfo = storageInfo
         };
@@ -225,14 +225,14 @@ public class SyncService
         };
     }
 
-    public async Task<List<SyncEntry>> GetAllEntriesAsync(Guid userId)
+    public async Task<List<SyncEntry>> GetAllEntriesAsync(Guid userId, Guid? accountId = null)
     {
         // Return current state from user_objects, converted to SyncEntry format
         var objects = await _store.GetUserObjectsAsync(userId);
 
         return objects.Select(o => new SyncEntry
         {
-            UserId = o.UserId,
+            UserId = accountId ?? o.UserId,
             BlobType = o.BlobType,
             BlobId = o.BlobId,
             S3Key = o.S3Key,
@@ -307,27 +307,16 @@ public class SyncService
     }
 
     // Storage management
-    public async Task<StorageInfoResponse> GetStorageInfoAsync(Guid userId)
+    public async Task<StorageInfoResponse> GetStorageInfoAsync(Guid userId, Guid? accountId = null)
     {
         var limit = await _store.GetStorageLimitAsync(userId);
 
-        if (limit == null)
-        {
-            // Create default storage limit
-            limit = new UserStorageLimit
-            {
-                UserId = userId,
-                LimitBytes = DefaultStorageLimit,
-                UsedBytes = 0,
-                UpdatedAt = DateTime.UtcNow
-            };
-            await _store.UpsertStorageLimitAsync(limit);
-        }
+        var quota = accountId is { } owner && owner != userId ? await _store.GetStorageLimitAsync(owner) : limit;
 
         return new StorageInfoResponse
         {
-            LimitBytes = limit.LimitBytes,
-            UsedBytes = limit.UsedBytes
+            LimitBytes = quota?.LimitBytes ?? DefaultStorageLimit,
+            UsedBytes = limit?.UsedBytes ?? 0
         };
     }
 

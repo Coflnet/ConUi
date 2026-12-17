@@ -29,12 +29,13 @@ public class SyncController : ControllerBase
     /// Get sync updates since a specific version
     /// </summary>
     [HttpPost("updates")]
+    [ReadSyncKey]
     public async Task<ActionResult<SyncResponse>> GetUpdates([FromBody] SyncRequest request)
     {
         var userId = GetUserId();
         if (userId == null) return Unauthorized(new ApiError("unauthorized", "Authentication is required."));
 
-        var response = await _syncService.GetUpdatesAsync(userId.Value, request);
+        var response = await _syncService.GetUpdatesAsync(VaultId(userId.Value), request, userId.Value);
         response.Batching = _packedSync.Capabilities;
         return Ok(response);
     }
@@ -43,12 +44,13 @@ public class SyncController : ControllerBase
     /// Get all sync entries for the current user
     /// </summary>
     [HttpGet("all")]
+    [ReadSyncKey]
     public async Task<ActionResult<List<SyncEntry>>> GetAllEntries()
     {
         var userId = GetUserId();
         if (userId == null) return Unauthorized(new ApiError("unauthorized", "Authentication is required."));
 
-        var entries = await _syncService.GetAllEntriesAsync(userId.Value);
+        var entries = await _syncService.GetAllEntriesAsync(VaultId(userId.Value), userId.Value);
         return Ok(entries);
     }
 
@@ -64,7 +66,7 @@ public class SyncController : ControllerBase
 
         try
         {
-            var response = await _syncService.GetUploadUrlAsync(userId.Value, request);
+            var response = await _syncService.GetUploadUrlAsync(VaultId(userId.Value), request);
             return Ok(response);
         }
         catch (ArgumentException ex)
@@ -86,6 +88,7 @@ public class SyncController : ControllerBase
     /// Get a pre-signed URL to download a blob
     /// </summary>
     [HttpGet("download/{blobType}/{blobId}")]
+    [ReadSyncKey]
     public async Task<ActionResult<BlobDownloadResponse>> GetDownloadUrl(string blobType, string blobId)
     {
         var userId = GetUserId();
@@ -93,7 +96,7 @@ public class SyncController : ControllerBase
 
         try
         {
-            var response = await _syncService.GetDownloadUrlAsync(userId.Value, blobType, blobId);
+            var response = await _syncService.GetDownloadUrlAsync(VaultId(userId.Value), blobType, blobId);
             if (response == null)
             {
                 return NotFound(new ApiError("not_found", "Blob not found"));
@@ -120,7 +123,7 @@ public class SyncController : ControllerBase
 
         try
         {
-            await _syncService.CommitUploadAsync(userId.Value, commit);
+            await _syncService.CommitUploadAsync(VaultId(userId.Value), commit);
             return Ok();
         }
         catch (ArgumentException ex)
@@ -141,7 +144,7 @@ public class SyncController : ControllerBase
 
         try
         {
-            await _syncService.BatchCommitAsync(userId.Value, request);
+            await _syncService.BatchCommitAsync(VaultId(userId.Value), request);
             return Ok();
         }
         catch (ArgumentException ex)
@@ -160,7 +163,7 @@ public class SyncController : ControllerBase
         var userId = GetUserId();
         if (userId == null) return Unauthorized(new ApiError("unauthorized", "Authentication is required."));
 
-        await _syncService.DeleteEntryAsync(userId.Value, blobType, blobId);
+        await _syncService.DeleteEntryAsync(VaultId(userId.Value), blobType, blobId);
         return Ok();
     }
 
@@ -194,12 +197,13 @@ public class SyncController : ControllerBase
     /// Get storage info for the current user
     /// </summary>
     [HttpGet("storage")]
+    [ReadSyncKey(allowUnkeyedAfterReset: true)]
     public async Task<ActionResult<StorageInfoResponse>> GetStorageInfo()
     {
         var userId = GetUserId();
         if (userId == null) return Unauthorized(new ApiError("unauthorized", "Authentication is required."));
 
-        var info = await _syncService.GetStorageInfoAsync(userId.Value);
+        var info = await _syncService.GetStorageInfoAsync(VaultId(userId.Value), userId.Value);
         return Ok(info);
     }
 
@@ -216,10 +220,11 @@ public class SyncController : ControllerBase
 
         try
         {
-            var key = SyncService.GetBlobKey(userId.Value, blobType, blobId);
+            var vaultId = VaultId(userId.Value);
+            var key = SyncService.GetBlobKey(vaultId, blobType, blobId);
             
             // Verify version conflict before uploading
-            var existingEntry = await _syncService.GetEntryAsync(userId.Value, blobType, blobId);
+            var existingEntry = await _syncService.GetEntryAsync(vaultId, blobType, blobId);
             if (existingEntry != null && existingEntry.Version >= version)
             {
                 return Conflict(new ApiError("version_conflict", "A newer version already exists"));
@@ -252,6 +257,7 @@ public class SyncController : ControllerBase
     /// Proxy download - downloads blob data directly through the backend
     /// </summary>
     [HttpGet("proxy-download/{blobType}/{blobId}")]
+    [ReadSyncKey]
     public async Task<ActionResult> ProxyDownload(string blobType, string blobId)
     {
         var userId = GetUserId();
@@ -259,7 +265,7 @@ public class SyncController : ControllerBase
 
         try
         {
-            var key = SyncService.GetBlobKey(userId.Value, blobType, blobId);
+            var key = SyncService.GetBlobKey(VaultId(userId.Value), blobType, blobId);
             var stream = await _s3Service.DownloadAsync(key);
 
             if (stream == null)
@@ -294,7 +300,7 @@ public class SyncController : ControllerBase
         if (userId == null) return Unauthorized(new ApiError("unauthorized", "Authentication is required."));
         try
         {
-            await _packedSync.UploadAsync(userId.Value, request);
+            await _packedSync.UploadAsync(VaultId(userId.Value), request);
             return Ok();
         }
         catch (ArgumentException ex)
@@ -312,6 +318,7 @@ public class SyncController : ControllerBase
     }
 
     [HttpPost("download/batch")]
+    [ReadSyncKey]
     [RequestSizeLimit(8 * 1024 * 1024)]
     public async Task<ActionResult<PackedDownloadResponse>> DownloadPackedBatch([FromBody] PackedDownloadRequest request)
     {
@@ -319,7 +326,7 @@ public class SyncController : ControllerBase
         if (userId == null) return Unauthorized(new ApiError("unauthorized", "Authentication is required."));
         try
         {
-            return Ok(await _packedSync.DownloadAsync(userId.Value, request));
+            return Ok(await _packedSync.DownloadAsync(VaultId(userId.Value), request));
         }
         catch (ArgumentException ex)
         {
@@ -363,6 +370,8 @@ public class SyncController : ControllerBase
         }
         return null;
     }
+
+    private Guid VaultId(Guid userId) => HttpContext.Items[RequireSyncKeyFilter.Namespace] as Guid? ?? userId;
 
     private ObjectResult StorageUnavailable()
         => StatusCode(StatusCodes.Status503ServiceUnavailable, new ApiError("storage_unavailable", "Blob storage is not available right now."));
