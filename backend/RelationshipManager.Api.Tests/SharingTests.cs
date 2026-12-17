@@ -30,6 +30,20 @@ public class SharingTests
         new(id, "story", null, null, 0, 1, Ciphertext, Key, wraps);
 
     [Test]
+    public async Task InviteOwnerHintIsOptInAndDoesNotGrantAccess()
+    {
+        var service = Create(new());
+        var id = Guid.NewGuid();
+        await service.Invite(_owner, new(id, "view", null, Key, null));
+        var legacy = await Assert.ThrowsAsync<SharingException>(() => service.Preview(id, _owner, null));
+        var hint = await Assert.ThrowsAsync<SharingException>(() => service.Preview(id, _owner, null, identifyOwner: true));
+        Assert.That(legacy!.Slug, Is.EqualTo("share_not_found"));
+        Assert.That(hint!.Slug, Is.EqualTo("share_own_invite"));
+        Assert.That(hint.Status, Is.EqualTo(404));
+        Assert.That(await service.Preview(id, Guid.NewGuid(), null, identifyOwner: true), Is.Not.Null);
+    }
+
+    [Test]
     public async Task VerifiedEmailAndOwnerApprovalAreRequiredBeforeReading()
     {
         var service = Create(new());

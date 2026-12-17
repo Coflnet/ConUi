@@ -154,12 +154,13 @@ public sealed class SharingService(ISharingStore store, TimeProvider clock, ICon
         return true;
     });
 
-    public async Task<object> Preview(Guid invite, Guid actor, string? email)
+    public async Task<object> Preview(Guid invite, Guid actor, string? email, bool identifyOwner = false)
     {
         var owner = await store.FindInvite(invite) ?? throw Missing();
         var state = await store.GetState(owner);
         var rotation = state.Rotations.GetValueOrDefault(invite);
         var grant = state.Grants.GetValueOrDefault(rotation?.Share ?? invite) ?? throw Missing();
+        if (identifyOwner && owner == actor) throw new SharingException(404, "share_own_invite");
         if (rotation != null && (rotation.ExpiresAt <= clock.GetUtcNow() || grant.Status != "active" || grant.Recipient != actor)) throw Missing();
         if (owner == actor || !IsOpen(grant, clock.GetUtcNow()) || (grant.Recipient != null && grant.Recipient != actor)) throw Missing();
         return new

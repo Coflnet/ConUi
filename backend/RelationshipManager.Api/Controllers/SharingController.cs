@@ -56,7 +56,8 @@ public sealed class SharingController(SharingService sharing, SharingFiles files
 
     [EnableRateLimiting("share-invitations")]
     [HttpGet("invites/{invite:guid}")]
-    public Task<IActionResult> Preview(Guid invite) => Run(async actor => await sharing.Preview(invite, actor, VerifiedEmail));
+    public Task<IActionResult> Preview(Guid invite, [FromQuery] bool identifyOwner = false) =>
+        Run(async actor => await sharing.Preview(invite, actor, VerifiedEmail, identifyOwner));
 
     [EnableRateLimiting("share-invitations")]
     [HttpPost("invites/{invite:guid}/request")]
