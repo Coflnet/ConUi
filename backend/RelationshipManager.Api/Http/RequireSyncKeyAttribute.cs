@@ -19,9 +19,20 @@ public sealed class ReadSyncKeyAttribute : TypeFilterAttribute
         => Arguments = [false, allowUnkeyedAfterReset];
 }
 
-internal sealed class RequireSyncKeyFilter(SyncKeyService keys, bool write, bool allowUnkeyedAfterReset) : IAsyncResourceFilter
+internal sealed class RequireSyncKeyFilter(SyncKeyService keys, bool write, bool allowUnkeyedAfterReset) : IAsyncResourceFilter, IAsyncResultFilter
 {
     public static readonly object Namespace = new();
+    private SyncKeyService.WriteLock? _mutation;
+
+    private static ObjectResult Busy() =>
+        new(new ApiError("sync_busy", "Another sync change is in progress. Try again.")) { StatusCode = 503 };
+
+    public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
+    {
+        // A slow upload may have lost its lease and written to a retired namespace.
+        if (_mutation is not null && !await _mutation.StillHeldAsync()) context.Result = Busy();
+        await next();
+    }
 
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
@@ -35,7 +46,7 @@ internal sealed class RequireSyncKeyFilter(SyncKeyService keys, bool write, bool
         await using var mutation = write ? await keys.AcquireWriteLockAsync(userId, http.RequestAborted) : null;
         if (write && mutation is null)
         {
-            context.Result = new ObjectResult(new ApiError("sync_busy", "Another sync change is in progress. Try again.")) { StatusCode = 503 };
+            context.Result = Busy();
             return;
         }
 
@@ -46,6 +57,7 @@ internal sealed class RequireSyncKeyFilter(SyncKeyService keys, bool write, bool
             return;
         }
 
+        _mutation = mutation;
         http.Items[Namespace] = namespaceId;
         await next();
     }

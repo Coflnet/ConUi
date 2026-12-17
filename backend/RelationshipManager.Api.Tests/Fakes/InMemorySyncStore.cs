@@ -38,6 +38,7 @@ public class InMemorySyncStore : ISyncStore
     public virtual Task<bool> HasLiveObjectsAsync(Guid userId) =>
         Task.FromResult(_userObjects.Values.Any(e => e.UserId == userId && !e.IsDeleted && !string.IsNullOrEmpty(e.S3Key)));
 
+    public void EnsureSyncKeySchema() { }
     public Task<SyncKeyRegistration?> GetSyncKeyAsync(Guid userId) => Task.FromResult(_syncKeys.GetValueOrDefault(userId));
 
     public Task<bool> TryRegisterSyncKeyAsync(Guid userId, string keyId, bool legacy) =>
@@ -77,6 +78,8 @@ public class InMemorySyncStore : ISyncStore
 
     public Task<bool> TryAcquireSyncWriteLockAsync(Guid userId, Guid token) =>
         Task.FromResult(_writeLocks.TryAdd(userId, token));
+
+    public void ExpireWriteLock(Guid userId) => _writeLocks.TryRemove(userId, out _);
 
     public Task<bool> RenewSyncWriteLockAsync(Guid userId, Guid token) =>
         Task.FromResult(_writeLocks.TryGetValue(userId, out var current) && current == token);

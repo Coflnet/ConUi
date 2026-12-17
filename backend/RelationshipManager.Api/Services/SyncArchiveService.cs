@@ -41,11 +41,19 @@ public sealed class SyncArchiveService(ISyncStore syncStore, IUserStore users, I
         {
             S3Key = item.Key, Path = FormattableString.Invariant($"blobs/{index}"), item.Size
         }).ToArray();
-        var storedKeys = snapshot.Inventory.Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
-        var missingBlobKeys = snapshot.Entries.Where(entry => !entry.IsDeleted).Select(entry => entry.S3Key)
-            .Concat(snapshot.Objects.Where(item => !item.IsDeleted).Select(item => item.S3Key))
-            .Select(key => PackReference.TryParse(key, out var pack) ? pack.PhysicalKey(snapshot.NamespaceId) : key)
-            .Where(key => !storedKeys.Contains(key)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        var stored = snapshot.Inventory.ToDictionary(item => item.Key, item => item.Size, StringComparer.Ordinal);
+        string PhysicalKey(string key) =>
+            PackReference.TryParse(key, out var pack) ? pack.PhysicalKey(snapshot.NamespaceId) : key;
+        foreach (var item in snapshot.Objects.Where(item => !item.IsDeleted))
+        {
+            if (!stored.TryGetValue(PhysicalKey(item.S3Key), out var size) ||
+                (PackReference.TryParse(item.S3Key, out var pack)
+                    ? pack.Offset + pack.Length > size || pack.Length != item.Size
+                    : size != item.Size))
+                throw new S3UnavailableException("A current encrypted sync object is missing or incomplete.");
+        }
+        var missingBlobKeys = snapshot.Entries.Where(entry => !entry.IsDeleted).Select(entry => PhysicalKey(entry.S3Key))
+            .Where(key => !stored.ContainsKey(key)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
 
         await using var zip = await ZipArchive.CreateAsync(destination, ZipArchiveMode.Create,
             leaveOpen: true, entryNameEncoding: null, cancellationToken);
@@ -120,7 +128,7 @@ public sealed class SyncArchiveService(ISyncStore syncStore, IUserStore users, I
         var namespaceId = registration?.NamespaceId ?? userId;
         var entries = await syncStore.GetSyncEntriesAsync(namespaceId);
         var objects = await syncStore.GetUserObjectsAsync(namespaceId);
-        var inventory = await storage.ListObjectsAsync($"{namespaceId}/", cancellationToken);
+        var inventory = await storage.ListSyncObjectsAsync($"{namespaceId}/", cancellationToken);
         var state = await sharing.GetState(userId);
         return new(userId, namespaceId, account.EncryptionKeySalt, registration,
             entries.OrderByDescending(entry => entry.Version).ThenBy(entry => entry.BlobType, StringComparer.Ordinal)

@@ -22,18 +22,16 @@ public sealed class SyncResetTests
         await using var factory = new TestWebApplicationFactory { Storage = storage };
         using var client = await factory.StartAsync();
         var owner = await AuthorizeAsync(client, factory);
-        var shareKeyId = Guid.NewGuid();
         await factory.SharingStore.TrySave(owner, new()
         {
-            Generation = 1, Preferences = "old-preferences", PreferencesRevision = 1,
-            AccountKeys = { [shareKeyId] = "independent-share-key" }
+            Generation = 1, Preferences = "old-preferences", PreferencesRevision = 1
         });
         await factory.SyncStore.TryRegisterSyncKeyAsync(owner, OldKey, legacy: true);
         await factory.SyncStore.TrySetSyncKeyBackupAsync(owner, OldKey, WrappedKey);
         var oldPhysicalKey = $"{owner}/person/one_1";
         storage.Objects[oldPhysicalKey] = [1];
         storage.Objects[$"{owner}/person/abandoned_2"] = [2];
-        var unrelatedKey = $"sharing/{owner}/attachment";
+        var unrelatedKey = $"{owner}/shared-files/{Guid.NewGuid()}/{Guid.NewGuid()}/{Guid.NewGuid()}/0";
         storage.Objects[unrelatedKey] = [3];
         await factory.SyncStore.UpsertStorageLimitAsync(new() { UserId = owner, LimitBytes = 5000 });
         using var oldCommit = await SendAsync(client, HttpMethod.Post, "/api/sync/commit",
@@ -61,7 +59,6 @@ public sealed class SyncResetTests
             var sharing = await factory.SharingStore.GetState(owner);
             Assert.That(sharing.Preferences, Is.Null);
             Assert.That(sharing.PreferencesRevision, Is.EqualTo(2));
-            Assert.That(sharing.AccountKeys[shareKeyId], Is.EqualTo("independent-share-key"));
 
             using var upload = await SendAsync(client, HttpMethod.Post, "/api/sync/upload",
                 new BlobUploadRequest { BlobType = "person", BlobId = "one" }, winner);
@@ -104,6 +101,28 @@ public sealed class SyncResetTests
     }
 
     [Test]
+    public async Task ResetDoesNotStrandEncryptedSharingKeys()
+    {
+        await using var factory = new TestWebApplicationFactory { Storage = new PackedSyncServiceTests.MemoryStorage() };
+        using var client = await factory.StartAsync();
+        var owner = await AuthorizeAsync(client, factory);
+        await factory.SyncStore.TryRegisterSyncKeyAsync(owner, OldKey, false);
+        var share = Guid.NewGuid();
+        await factory.SharingStore.TrySave(owner, new()
+        {
+            Generation = 1, Preferences = "preferences", AccountKeys = { [share] = "encrypted-share-key" }
+        });
+        var receipt = await ExportAsync(client);
+        using var response = await client.PostAsJsonAsync(ResetRoute, new ResetSyncKeyRequest(NewKey, OldKey, receipt));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("sync_sharing_key_required"));
+        Assert.That((await factory.SyncStore.GetSyncKeyAsync(owner))!.KeyId, Is.EqualTo(OldKey));
+        var state = await factory.SharingStore.GetState(owner);
+        Assert.That(state.AccountKeys[share], Is.EqualTo("encrypted-share-key"));
+        Assert.That(state.Preferences, Is.EqualTo("preferences"));
+    }
+
+    [Test]
     public async Task ResetRequiresCurrentReceiptAndResumesAfterStorageFailure()
     {
         var storage = new PackedSyncServiceTests.MemoryStorage();
@@ -141,6 +160,24 @@ public sealed class SyncResetTests
         Assert.That(storage.Objects, Is.Empty);
         Assert.That(await client.GetFromJsonAsync<SyncKeyResponse>("/api/sync/key"),
             Is.EqualTo(new SyncKeyResponse("local", NewKey, Legacy: false)));
+    }
+
+    [Test]
+    public async Task UploadLosingItsLeaseIsNotAcknowledged()
+    {
+        var storage = new PackedSyncServiceTests.MemoryStorage();
+        await using var factory = new TestWebApplicationFactory { Storage = storage };
+        using var client = await factory.StartAsync();
+        var owner = await AuthorizeAsync(client, factory);
+        await factory.SyncStore.TryRegisterSyncKeyAsync(owner, OldKey, false);
+        storage.BeforeUpload = () =>
+        {
+            factory.SyncStore.ExpireWriteLock(owner);
+            return Task.CompletedTask;
+        };
+        using var response = await SendAsync(client, HttpMethod.Post, "/api/sync/proxy-upload/person/one?version=1", "ciphertext", OldKey);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("sync_busy"));
     }
 
     [Test]

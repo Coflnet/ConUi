@@ -141,16 +141,16 @@ public class S3ServiceTests
             ["S3:BUCKET"] = "con-stories"
         }).Build();
         var service = new S3Service(config, NullLogger<S3Service>.Instance, http);
-        var listed = await service.ListObjectsAsync(prefix);
-        Assert.That(listed.Select(item => item.Key), Is.EqualTo(new[] { prefix + "history", prefix + "pack" }));
+        var listed = await service.ListSyncObjectsAsync(prefix);
+        Assert.That(listed.Select(item => item.Key), Is.EqualTo(new[] { prefix + "person/history", prefix + ".packs/v1/pack" }));
         await using var blob = await service.DownloadSnapshotAsync(listed[0], default);
         Assert.That(blob.ReadByte(), Is.EqualTo(0xBE));
 
         await Assert.ThrowsAsync<S3UnavailableException>(() =>
             service.DownloadSnapshotAsync(listed[0] with { ETag = "\"stale\"" }, default));
-        await service.DeletePrefixAsync(prefix);
+        await service.DeleteSyncObjectsAsync(prefix);
         Assert.That(http.Deleted, Is.EqualTo(listed.Select(item => item.Key)));
-        Assert.That(await service.ListObjectsAsync(prefix), Is.Empty);
+        Assert.That(await service.ListSyncObjectsAsync(prefix), Is.Empty);
     }
 
     private sealed class NamespaceHttpClientFactory(string prefix) : Amazon.Runtime.HttpClientFactory
@@ -170,13 +170,13 @@ public class S3ServiceTests
                 if (query.ContainsKey("list-type"))
                 {
                     Assert.That(query["prefix"].ToString(), Is.EqualTo(prefix));
-                    var remaining = new[] { prefix + "history", prefix + "pack" }.Except(owner.Deleted).ToArray();
-                    var token = query.ContainsKey("continuation-token");
-                    var next = !token && remaining.Length > 1;
-                    var key = remaining.Skip(token ? 1 : 0).FirstOrDefault();
+                    var remaining = new[] { prefix + "shared-files/story/upload/file/0", prefix + "person/history", prefix + ".packs/v1/pack" }.Except(owner.Deleted).ToArray();
+                    var index = query.TryGetValue("continuation-token", out var token) ? int.Parse(token.ToString()) : 0;
+                    var next = index + 1 < remaining.Length;
+                    var key = remaining.ElementAtOrDefault(index);
                     var contents = key is null ? "" : $"<Contents><Key>{key}</Key><Size>1</Size><ETag>{ETag}</ETag></Contents>";
                     return Xml($"<ListBucketResult><IsTruncated>{next.ToString().ToLowerInvariant()}</IsTruncated>" +
-                        $"{(next ? "<NextContinuationToken>page2</NextContinuationToken>" : "")}{contents}</ListBucketResult>");
+                        $"{(next ? $"<NextContinuationToken>{index + 1}</NextContinuationToken>" : "")}{contents}</ListBucketResult>");
                 }
                 if (request.Method == HttpMethod.Post)
                 {
@@ -185,7 +185,7 @@ public class S3ServiceTests
                     owner.Deleted.AddRange(xml.Descendants().Where(node => node.Name.LocalName == "Key").Select(node => node.Value));
                     return Xml("<DeleteResult />");
                 }
-                Assert.That(request.RequestUri.AbsolutePath, Is.EqualTo($"/con-stories/{prefix}history"));
+                Assert.That(request.RequestUri.AbsolutePath, Is.EqualTo($"/con-stories/{prefix}person/history"));
                 if (request.Headers.IfMatch.Single().Tag != ETag)
                     return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
                 return new HttpResponseMessage(HttpStatusCode.OK)

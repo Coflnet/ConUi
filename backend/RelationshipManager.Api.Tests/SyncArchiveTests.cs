@@ -123,6 +123,21 @@ public sealed class SyncArchiveTests
         Assert.That(unavailable.Headers.CacheControl?.NoStore, Is.True);
     }
 
+    [Test]
+    public async Task MissingLiveBlobPreventsExportAndResetReceipt()
+    {
+        await using var factory = new TestWebApplicationFactory { Storage = new PackedSyncServiceTests.MemoryStorage() };
+        using var client = await factory.StartAsync();
+        var owner = await AuthorizeAsync(client, factory);
+        await factory.SyncStore.UpsertUserObjectAsync(new()
+        {
+            UserId = owner, BlobType = "person", BlobId = "one", S3Key = $"{owner}/person/one_1"
+        });
+        using var response = await client.GetAsync(Route);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/json"));
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task StreamDoesNotIssueReceiptIfBlobTruncatesOrSnapshotChanges(bool truncate)

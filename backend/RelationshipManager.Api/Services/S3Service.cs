@@ -14,7 +14,13 @@ public class S3UnavailableException : Exception
     }
 }
 
-public sealed record S3StoredObject(string Key, long Size, string ETag);
+public sealed record S3StoredObject(string Key, long Size, string ETag)
+{
+    // Shared story attachments also live under the account prefix, in a deeper tree.
+    public static bool IsSyncKey(string key, string prefix) =>
+        key.StartsWith(prefix, StringComparison.Ordinal) &&
+        key[prefix.Length..].Split('/') is [_, _] or [".packs", "v1", _];
+}
 
 public interface IS3Service
 {
@@ -29,9 +35,9 @@ public interface IS3Service
     Task UploadAsync(string key, Stream data, string contentType = "application/octet-stream");
     Task<Stream?> DownloadAsync(string key);
     Task<Stream?> DownloadRangeAsync(string key, long offset, long length);
-    Task<IReadOnlyList<S3StoredObject>> ListObjectsAsync(string prefix, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<S3StoredObject>> ListSyncObjectsAsync(string prefix, CancellationToken cancellationToken = default);
     Task<Stream> DownloadSnapshotAsync(S3StoredObject item, CancellationToken cancellationToken);
-    Task DeletePrefixAsync(string prefix, CancellationToken cancellationToken = default);
+    Task DeleteSyncObjectsAsync(string prefix, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -253,7 +259,7 @@ public class S3Service : IS3Service
         }
     }
 
-    public async Task<IReadOnlyList<S3StoredObject>> ListObjectsAsync(string prefix,
+    public async Task<IReadOnlyList<S3StoredObject>> ListSyncObjectsAsync(string prefix,
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyAsync(cancellationToken);
@@ -272,7 +278,7 @@ public class S3Service : IS3Service
                     if (!item.Key.StartsWith(prefix, StringComparison.Ordinal) ||
                         item.Size is not { } size || size < 0 || string.IsNullOrEmpty(item.ETag))
                         throw new S3UnavailableException("Blob storage returned an invalid object listing.");
-                    result.Add(new(item.Key, size, item.ETag));
+                    if (S3StoredObject.IsSyncKey(item.Key, prefix)) result.Add(new(item.Key, size, item.ETag));
                 }
                 continuation = page.IsTruncated == true
                     ? page.NextContinuationToken ?? throw new S3UnavailableException("Blob storage listing is incomplete.")
@@ -306,26 +312,15 @@ public class S3Service : IS3Service
         }
     }
 
-    public async Task DeletePrefixAsync(string prefix, CancellationToken cancellationToken = default)
+    public async Task DeleteSyncObjectsAsync(string prefix, CancellationToken cancellationToken = default)
     {
         if (!prefix.EndsWith('/') || !Guid.TryParseExact(prefix.AsSpan(0, prefix.Length - 1), "D", out _))
             throw new ArgumentException("Expected a sync namespace prefix.", nameof(prefix));
-        await EnsureReadyAsync(cancellationToken);
         try
         {
-            while (true)
+            var inventory = await ListSyncObjectsAsync(prefix, cancellationToken);
+            foreach (var objects in inventory.Chunk(1000))
             {
-                var page = await Client.ListObjectsV2Async(
-                    new ListObjectsV2Request { BucketName = _bucket, Prefix = prefix }, cancellationToken);
-                var objects = page.S3Objects ?? [];
-                if (objects.Count == 0)
-                {
-                    if (page.IsTruncated == true)
-                        throw new S3UnavailableException("Blob storage listing is incomplete.");
-                    return;
-                }
-                if (objects.Any(item => !item.Key.StartsWith(prefix, StringComparison.Ordinal)))
-                    throw new S3UnavailableException("Blob storage returned a key outside the sync namespace.");
                 await Client.DeleteObjectsAsync(new DeleteObjectsRequest
                 {
                     BucketName = _bucket, Quiet = true,

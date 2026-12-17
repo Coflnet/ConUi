@@ -272,10 +272,10 @@ public class PackedSyncServiceTests
         private static S3StoredObject Describe(string key, byte[] bytes) =>
             new(key, bytes.LongLength, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
 
-        public Task<IReadOnlyList<S3StoredObject>> ListObjectsAsync(string prefix,
+        public Task<IReadOnlyList<S3StoredObject>> ListSyncObjectsAsync(string prefix,
             CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<S3StoredObject>>(Objects
-                .Where(item => item.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .Where(item => S3StoredObject.IsSyncKey(item.Key, prefix))
                 .Select(item => Describe(item.Key, item.Value)).ToList());
 
         public async Task<Stream> DownloadSnapshotAsync(S3StoredObject item, CancellationToken cancellationToken)
@@ -285,10 +285,10 @@ public class PackedSyncServiceTests
             return OpenSnapshot?.Invoke(item) ?? (await DownloadAsync(item.Key))!;
         }
 
-        public async Task DeletePrefixAsync(string prefix, CancellationToken cancellationToken = default)
+        public async Task DeleteSyncObjectsAsync(string prefix, CancellationToken cancellationToken = default)
         {
             if (BeforeDeletePrefix is not null) await BeforeDeletePrefix();
-            foreach (var key in Objects.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+            foreach (var key in Objects.Keys.Where(key => S3StoredObject.IsSyncKey(key, prefix)).ToList())
                 Objects.Remove(key);
         }
     }

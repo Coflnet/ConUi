@@ -98,11 +98,14 @@ public sealed class SyncKeyController(ISyncStore syncStore, SyncKeyService keys,
                     return BadRequest(new ApiError("sync_archive_required", "Export the cloud archive before resetting."));
                 if (!await archive.MatchesReceiptAsync(userId, request.ExportReceipt, cancellation))
                     return Conflict(new ApiError("sync_archive_stale", "The cloud data has changed. Export a fresh archive before resetting."));
-                var previousPreferencesRevision = (await sharingStore.GetState(userId)).PreferencesRevision;
+                // Sharing envelopes are protected by the old key and cannot be rewrapped without it.
+                var sharing = await sharingStore.GetState(userId);
+                if (sharing.AccountKeys.Count > 0 || sharing.Records.Values.Any(record => !record.Deleted))
+                    return Conflict(new ApiError("sync_sharing_key_required", "Recover the existing sync key to keep shared stories accessible."));
                 if (!await mutation.StillHeldAsync()) return SyncBusy();
 
                 reset = new SyncVaultReset(Guid.NewGuid(), current?.NamespaceId ?? userId, current?.KeyId,
-                    previousPreferencesRevision);
+                    sharing.PreferencesRevision);
                 if (!await syncStore.TryStartSyncResetAsync(userId, current, request.KeyId, reset))
                     return Conflict(KeyConflict());
                 current = new SyncKeyRegistration(request.KeyId, Legacy: false, Reset: reset);
@@ -111,7 +114,7 @@ public sealed class SyncKeyController(ISyncStore syncStore, SyncKeyService keys,
             var oldNamespace = reset.PreviousNamespaceId!.Value;
             if (!await ClearPreferencesAsync(userId, reset.PreviousPreferencesRevision)) return SyncBusy();
             await syncStore.DeleteVaultAsync(oldNamespace, preserveQuota: oldNamespace == userId);
-            await storage.DeletePrefixAsync($"{oldNamespace}/", cancellation);
+            await storage.DeleteSyncObjectsAsync($"{oldNamespace}/", cancellation);
             if (!await mutation.StillHeldAsync()) return SyncBusy();
             if (!await syncStore.TryFinishSyncResetAsync(userId, current!)) return Conflict(KeyConflict());
             logger.LogInformation("Reset sync vault for account {UserId}", userId);
