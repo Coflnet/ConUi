@@ -17,6 +17,15 @@ class SyncKeyStore {
   String get _prefix =>
       'con.sync.v1.${base64Url.encode(utf8.encode(jsonEncode([userId, salt])))}';
 
+  Future<EncryptionService> passwordWrapper(String password, String keyId) async {
+    if (password.isEmpty) throw const FormatException('Missing password');
+    final wrapper = EncryptionService();
+    await wrapper.initializeWithPassword(
+      password, 'key-backup:v1:$userId:$salt:$keyId',
+    );
+    return wrapper;
+  }
+
   Map<String, dynamic> backup(EncryptionService encryption) => {
     'version': 1,
     'userId': userId,
@@ -54,6 +63,19 @@ class SyncKeyStore {
   }
 
   Future<void> activate(String id) => _storage.write(key: _prefix, value: id);
+
+  Future<String?> activeId() => _storage.read(key: _prefix);
+
+  // Keep the intent with the proposed key until its local upload queue is
+  // durable. A lost reset response must not strand previously synced stories.
+  Future<void> markReset(String id) =>
+      _storage.write(key: '$_prefix.$id.reset', value: 'pending');
+
+  Future<bool> needsUpload(String id) =>
+      _storage.containsKey(key: '$_prefix.$id.reset');
+
+  Future<void> finishReset(String id) =>
+      _storage.delete(key: '$_prefix.$id.reset');
 
   // Only for the explicit device-wide reset. Signing out keeps device keys.
   static Future<void> clearAll() async {

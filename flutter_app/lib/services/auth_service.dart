@@ -338,12 +338,20 @@ class AuthService extends ChangeNotifier {
   }
 
   // HTTP helper with auth header
-  Future<http.Response> authenticatedGet(String path) async {
+  Future<http.StreamedResponse> downloadSyncArchive(String language) {
+    final uri = Uri.parse('$baseUrl/api/sync/key/export')
+        .replace(queryParameters: {'language': language});
+    return _http.send(http.Request('GET', uri)
+      ..headers['Authorization'] = 'Bearer $_token');
+  }
+
+  Future<http.Response> authenticatedGet(String path, {String? syncKeyId}) async {
     return _http.get(
       Uri.parse('$baseUrl$path'),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $_token',
+        'X-Con-Sync-Key': ?syncKeyId,
       },
     );
   }

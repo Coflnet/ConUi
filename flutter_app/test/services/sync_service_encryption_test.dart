@@ -188,7 +188,7 @@ void main() {
       await auth.initialize();
       await sync.syncOnOpen();
       await sync.syncOnClose();
-      await sync.fullSync();
+      await sync.forceFullSync();
       expect(sync.needsEncryptionPassword, isTrue);
       expect(apiCalls, 0);
       expect(blobCalls, 0);

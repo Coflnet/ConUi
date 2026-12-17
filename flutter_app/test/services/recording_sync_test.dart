@@ -162,6 +162,39 @@ void main() {
     receiverDir.deleteSync(recursive: true);
   });
 
+  test('retrying a story upload keeps the pending edit over the old cloud copy',
+      () async {
+    final story = Event(title: 'Original', dateTime: DateTime(1952));
+    await senderDb.saveEvent(story);
+    await senderSync.syncOnClose();
+    final file = await _record(sender);
+    await senderDb.saveEvent(story.copyWith(title: 'Edited', files: [file]));
+    backend.failure = 'upload';
+    await senderSync.syncOnClose();
+    expect(await senderDb.getPendingChanges(), hasLength(1));
+    backend.failure = null;
+    await senderSync.forceFullSync();
+    await receiverSync.syncOnOpen();
+    expect((await receiverDb.getEvent(story.id))!.title, 'Edited');
+    expect(await receiver.exists(file.id), isTrue);
+    expect(await senderDb.getPendingChanges(), isEmpty);
+  });
+
+  test('a dropped PUT response retries the same encrypted chunk once and commits once',
+      () async {
+    final file = await _record(sender);
+    await senderDb.saveEvent(
+        Event(title: 'Reconnect', dateTime: DateTime(1952), files: [file]));
+    backend.onAudioUpload = () async {
+      if (backend.audioUploads == 1) throw http.ClientException('Disconnected');
+    };
+    await senderSync.syncOnClose();
+    expect(senderSync.lastError, isNull);
+    expect(backend.audioUploads, 2);
+    expect(backend.version, 3); // one chunk, one month, one index
+    expect(await senderDb.getPendingChanges(), isEmpty);
+  });
+
   test(
       'story and multi-chunk original audio roundtrip byte-identically without whole reads',
       () async {

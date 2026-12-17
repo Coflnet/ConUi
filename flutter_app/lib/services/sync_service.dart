@@ -12,6 +12,8 @@ import 'sync_key_store.dart';
 import 'recording_file_store.dart';
 import 'wav.dart';
 import '../backup/database_backup_adapter.dart';
+import '../backup/backup_destination.dart';
+import '../backup/sync_archive_download.dart';
 import '../backup/backup_format.dart';
 
 enum SyncPhase { preparing, downloading, uploading, finishing }
@@ -123,6 +125,8 @@ class SyncService extends ChangeNotifier {
   SyncKeyStore? _keyStore;
   String? _registeredId;
   String? _wrappedKey;
+  String? _exportReceipt;
+  final BackupDestinationProvider? _archiveDestination;
   bool _legacy = false;
   bool _verifyingLegacy = false;
   bool get hasPasswordBackup => _wrappedKey != null;
@@ -138,7 +142,8 @@ class SyncService extends ChangeNotifier {
   Future<void> Function()? syncSharedRecords;
 
   SyncService(this._db, this._auth,
-      {http.Client? httpClient, RecordingFileStore? recordingFileStore})
+      {http.Client? httpClient, RecordingFileStore? recordingFileStore,
+      this._archiveDestination})
       : _http = httpClient ?? http.Client(),
         _recordings = recordingFileStore ?? createRecordingFileStore() {
     _auth.addListener(_authChanged);
@@ -220,7 +225,7 @@ class SyncService extends ChangeNotifier {
     _isSyncing = true;
     _lastError = null;
     _needsEncryptionPassword = false;
-    _registeredId = _wrappedKey = null;
+    _registeredId = _wrappedKey = _exportReceipt = null;
     _legacy = false;
     _setPhase(SyncPhase.preparing);
     try {
@@ -256,6 +261,14 @@ class SyncService extends ChangeNotifier {
             // A damaged local copy can still be recovered from a backup.
             key = null;
           }
+          _checkAccount(store, revision);
+          if (data['resetPending'] == true) {
+            await _resetRequest(store, revision, id);
+          }
+          if (key == null) {
+            final previous = await store.activeId();
+            if (previous != null && previous != id) _lastError = 'sync_key_conflict';
+          }
         default:
           throw const FormatException('Unknown sync key mode');
       }
@@ -264,9 +277,7 @@ class SyncService extends ChangeNotifier {
         _needsEncryptionPassword = true;
         return false;
       }
-      await store.activate(key.keyId);
-      _checkAccount(store, revision);
-      _useKey(key, store);
+      await _activate(store, revision, key);
       return true;
     } catch (_) {
       if (_sameAccount(store)) _lastError = 'key_unavailable';
@@ -290,12 +301,88 @@ class SyncService extends ChangeNotifier {
     _registeredId = key.keyId;
   }
 
-  Future<EncryptionService> _wrappingKey(String password, SyncKeyStore store) async {
-    if (password.isEmpty) throw const FormatException('Missing password');
-    final wrapper = EncryptionService();
-    await wrapper.initializeWithPassword(password,
-        'key-backup:v1:${store.userId}:${store.salt}:$_registeredId');
-    return wrapper;
+  Future<void> _activate(SyncKeyStore store, int revision, EncryptionService key) async {
+    final id = key.keyId;
+    if (await store.needsUpload(id)) {
+      _checkAccount(store, revision);
+      await _db.queueNewSync();
+      await store.finishReset(id);
+    }
+    _checkAccount(store, revision);
+    await store.activate(id);
+    _checkAccount(store, revision);
+    _useKey(key, store);
+  }
+
+  Future<void> saveCloudArchive(String language) async {
+    final store = _keyStore;
+    if (store == null || _isSyncing || !_sameAccount(store) ||
+        (_registeredId == null && !_legacy)) {
+      throw StateError('Check the sync account first');
+    }
+    final revision = _encryptionRevision;
+    _exportReceipt = null;
+    _lastError = null;
+    _isSyncing = true;
+    try {
+      final receipt = await downloadSyncArchive(_auth, language, _registeredId,
+          _archiveDestination ?? createBackupDestinationProvider());
+      _checkAccount(store, revision);
+      _exportReceipt = receipt;
+    } on ArchiveKeyChanged {
+      _checkAccount(store, revision);
+      lockEncryption();
+      _lastError = 'sync_key_conflict';
+      rethrow;
+    } finally {
+      _isSyncing = false;
+      _safeNotifyListeners();
+    }
+  }
+
+  String _takeReceipt() {
+    final receipt = _exportReceipt;
+    if (receipt == null) throw StateError('Save the encrypted cloud archive first');
+    _exportReceipt = null;
+    return receipt;
+  }
+
+  Future<void> startNewSync() async {
+    final store = _keyStore;
+    if (store == null || _isSyncing || !_sameAccount(store) || isUnlocked ||
+        !_needsEncryptionPassword) {
+      throw StateError('Sync account changed');
+    }
+    final receipt = _takeReceipt();
+    final revision = ++_encryptionRevision;
+    _isSyncing = true;
+    _lastError = null;
+    _setPhase(SyncPhase.preparing);
+    try {
+      final key = EncryptionService()..generateKey();
+      await store.save(key);
+      await store.markReset(key.keyId);
+      await _resetRequest(store, revision, key.keyId, receipt: receipt);
+      _registeredId = key.keyId;
+      _wrappedKey = null;
+      _legacy = false;
+      await _activate(store, revision, key);
+    } finally {
+      _isSyncing = false;
+      _safeNotifyListeners();
+    }
+    await forceFullSync();
+  }
+
+  Future<void> _resetRequest(SyncKeyStore store, int revision, String id,
+      {String? receipt}) async {
+    _checkAccount(store, revision);
+    final response = await _auth.authenticatedPost('/api/sync/key/reset', {
+      'expectedKeyId': _registeredId, 'keyId': id, 'exportReceipt': receipt,
+    });
+    _checkAccount(store, revision);
+    _checkKeyConflict(response);
+    if (response.statusCode != 200) throw StateError('Sync reset failed');
   }
 
   Future<void> setPasswordBackup(String? password) async {
@@ -304,13 +391,16 @@ class SyncService extends ChangeNotifier {
       throw StateError('Unlock sync first');
     }
     final revision = _encryptionRevision;
+    if (hasPasswordBackup) _takeReceipt();
     final wrapped = password == null ? null :
-        await (await _wrappingKey(password, store)).encryptJson(store.backup(_encryption));
+        await (await store.passwordWrapper(password, _registeredId!)).encryptJson(store.backup(_encryption));
     _checkAccount(store, revision);
     final response = await _auth.authenticatedPost('/api/sync/key/backup', {
       'keyId': _registeredId, 'wrappedKey': wrapped,
+      if (_wrappedKey == null) 'requireEmpty': true else 'expectedWrappedKey': _wrappedKey,
     }).timeout(const Duration(seconds: 15));
     _checkAccount(store, revision);
+    _checkKeyConflict(response);
     if (response.statusCode != 200) throw StateError('Key backup failed');
     _wrappedKey = wrapped;
     _safeNotifyListeners();
@@ -322,12 +412,13 @@ class SyncService extends ChangeNotifier {
       throw StateError('Sync account changed');
     }
     final revision = ++_encryptionRevision;
+    _lastError = null;
     final wrapped = _wrappedKey;
     final id = _registeredId;
     EncryptionService key;
     if (wrapped != null && !useOriginal) {
       if (!wrapped.startsWith('con:v1:')) throw const FormatException('Invalid key backup');
-      final wrapper = await _wrappingKey(password, store);
+      final wrapper = await store.passwordWrapper(password, id!);
       key = store.decode(await wrapper.decryptJson(wrapped));
     } else if (_legacy) {
       key = EncryptionService();
@@ -339,9 +430,7 @@ class SyncService extends ChangeNotifier {
     if (id != null) {
       if (key.keyId != id) throw const FormatException('Incorrect key');
       await store.save(key);
-      await store.activate(id);
-      _checkAccount(store, revision);
-      _useKey(key, store);
+      await _activate(store, revision, key);
       await forceFullSync();
       return;
     }
@@ -381,6 +470,7 @@ class SyncService extends ChangeNotifier {
   }
 
   void lockEncryption() {
+    _exportReceipt = null;
     _encryptionUserId = _encryptionSalt = null;
     EncryptionService.instance = null;
     _encryptionRevision++;
@@ -417,11 +507,21 @@ class SyncService extends ChangeNotifier {
 
   Future<http.Response> _syncGet(String path) {
     _checkSyncSession();
-    return _auth.authenticatedGet(path);
+    return _auth.authenticatedGet(path, syncKeyId: _registeredId);
+  }
+
+  void _checkKeyConflict(http.Response response) {
+    if (response.statusCode != 409) return;
+    final error = jsonDecode(response.body);
+    if (error is! Map || error['slug'] != 'sync_key_conflict') return;
+    lockEncryption();
+    _lastError = 'sync_key_conflict';
+    throw StateError(_lastError!);
   }
 
   void _checkResponse(http.Response response, String operation) {
     _checkSyncSession();
+    _checkKeyConflict(response);
     if (response.statusCode != 200) {
       if (response.statusCode == 503) {
         try {
@@ -519,7 +619,7 @@ class SyncService extends ChangeNotifier {
       if (!_verifyingLegacy) await syncSharedRecords?.call();
       _lastSyncTime = DateTime.now();
     } catch (e) {
-      _lastError = e.toString();
+      _lastError ??= e.toString();
       debugPrint('Sync on open error: $e');
     } finally {
       _phaseWatch.stop();
@@ -592,7 +692,7 @@ class SyncService extends ChangeNotifier {
 
       if (_lastError == null) _lastSyncTime = DateTime.now();
     } catch (e) {
-      _lastError = e.toString();
+      _lastError ??= e.toString();
       debugPrint('Sync on close error: $e');
     } finally {
       _phaseWatch.stop();
@@ -665,31 +765,55 @@ class SyncService extends ChangeNotifier {
   Future<bool> _uploadMetadataBlob(Map<String, dynamic> entry) async {
     try {
       final metadata = Map<String, dynamic>.from(entry)..remove('data');
-      final encrypted = entry['data'] as String;
-      final upload = await _syncPost('/api/sync/upload', {
-        'blobType': metadata['blobType'],
-        'blobId': metadata['blobId'],
-        'checksum': metadata['checksum'],
-        'expectedVersion': 0,
-      });
-      _checkResponse(upload, 'upload URL');
-      final target = jsonDecode(upload.body);
-      final put = await _http.put(Uri.parse(target['uploadUrl']),
-          headers: {'Content-Type': 'application/octet-stream'},
-          body: utf8.encode(encrypted));
-      _checkResponse(put, 'blob upload');
-      final commit = await _syncPost('/api/sync/commit', {
-        ...metadata,
-        's3Key': target['s3Key'],
-        'size': utf8.encode(encrypted).length,
-      });
-      _checkResponse(commit, 'commit');
+      await _uploadBlob(metadata, utf8.encode(entry['data'] as String));
       return true;
     } catch (e) {
-      _lastError = e.toString();
-      debugPrint('Upload metadata blob error: $e');
+      _lastError ??= e.toString();
       return false;
     }
+  }
+
+  Future<void> _uploadBlob(Map<String, dynamic> metadata, List<int> encrypted) async {
+    final upload = await _syncPost('/api/sync/upload', {
+      'blobType': metadata['blobType'],
+      'blobId': metadata['blobId'],
+      'checksum': metadata['checksum'],
+      'expectedVersion': 0,
+    });
+    _checkResponse(upload, 'upload URL');
+    final target = jsonDecode(upload.body);
+    final url = Uri.parse(target['uploadUrl']);
+    // Replaying the same bytes to the same signed PUT is idempotent.
+    // A commit whose response was lost must instead be reconciled on resume.
+    for (var attempt = 0; ; attempt++) {
+      _checkSyncSession();
+      try {
+        final put = await _http.put(url,
+            headers: {'Content-Type': 'application/octet-stream'}, body: encrypted);
+        _checkResponse(put, 'blob upload');
+        break;
+      } on http.ClientException {
+        if (attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 250 << attempt));
+      }
+    }
+    final commit = await _syncPost('/api/sync/commit', {
+      ...metadata,
+      's3Key': target['s3Key'],
+      'size': encrypted.length,
+    });
+    _checkResponse(commit, 'commit');
+  }
+
+  Future<bool> _uploadJson(String type, String id, Map<String, dynamic> data) async {
+    final plain = jsonEncode(data);
+    return _uploadMetadataBlob({
+      'blobType': type,
+      'blobId': id,
+      'checksum': _encryption.calculateChecksum(plain),
+      'isDeleted': false,
+      'data': await _encryption.encryptString(plain),
+    });
   }
 
   Future<Map<_SyncEntry, ({String? data, String? downloadUrl})>>
@@ -753,99 +877,16 @@ class SyncService extends ChangeNotifier {
       }
       final monthlyEvents = MonthlyEvents(monthKey: monthKey, events: events);
 
-      final jsonData = jsonEncode(monthlyEvents.toJson());
-      // _requireEncryptionOrSkip() guarantees this is always initialized
-      // before any of these upload helpers run - see its doc comment for
-      // why data must never fall back to being uploaded as plain jsonData.
-      final encryptedData = await _encryption.encryptString(jsonData);
-      final checksum = _encryption.calculateChecksum(jsonData);
-
-      final uploadResponse = await _syncPost('/api/sync/upload', {
-        'blobType': 'event_month',
-        'blobId': monthKey,
-        'checksum': checksum,
-        'expectedVersion': 0,
-      });
-
-      _checkResponse(uploadResponse, 'upload URL');
-
-      final uploadData = jsonDecode(uploadResponse.body);
-      final uploadUrl = uploadData['uploadUrl'];
-      final s3Key = uploadData['s3Key'];
-
-      final s3Response = await _http.put(
-        Uri.parse(uploadUrl),
-        headers: {'Content-Type': 'application/octet-stream'},
-        body: utf8.encode(encryptedData),
-      );
-
-      _checkResponse(s3Response, 'blob upload');
-
-      final commitResponse = await _syncPost('/api/sync/commit', {
-        'blobType': 'event_month',
-        'blobId': monthKey,
-        's3Key': s3Key,
-        'checksum': checksum,
-        'size': encryptedData.length,
-        'isDeleted': false,
-      });
-
-      _checkResponse(commitResponse, 'commit');
-      return true;
+      return await _uploadJson('event_month', monthKey, monthlyEvents.toJson());
     } catch (e) {
-      _lastError = e.toString();
-      debugPrint('Upload event month blob error: $e');
+      _lastError ??= e.toString();
       return false;
     }
   }
 
   Future<bool> _uploadSyncIndex() async {
-    try {
-      final index = await _db.getSyncIndex() ?? SyncIndex();
-      final jsonData = jsonEncode(index.toJson());
-      // _requireEncryptionOrSkip() guarantees this is always initialized
-      // before any of these upload helpers run - see its doc comment for
-      // why data must never fall back to being uploaded as plain jsonData.
-      final encryptedData = await _encryption.encryptString(jsonData);
-      final checksum = _encryption.calculateChecksum(jsonData);
-
-      final uploadResponse = await _syncPost('/api/sync/upload', {
-        'blobType': 'index',
-        'blobId': 'main',
-        'checksum': checksum,
-        'expectedVersion': 0,
-      });
-
-      _checkResponse(uploadResponse, 'upload URL');
-
-      final uploadData = jsonDecode(uploadResponse.body);
-      final uploadUrl = uploadData['uploadUrl'];
-      final s3Key = uploadData['s3Key'];
-
-      final s3Response = await _http.put(
-        Uri.parse(uploadUrl),
-        headers: {'Content-Type': 'application/octet-stream'},
-        body: utf8.encode(encryptedData),
-      );
-
-      _checkResponse(s3Response, 'blob upload');
-
-      final commitResponse = await _syncPost('/api/sync/commit', {
-        'blobType': 'index',
-        'blobId': 'main',
-        's3Key': s3Key,
-        'checksum': checksum,
-        'size': encryptedData.length,
-        'isDeleted': false,
-      });
-
-      _checkResponse(commitResponse, 'commit');
-      return true;
-    } catch (e) {
-      _lastError = e.toString();
-      debugPrint('Upload sync index error: $e');
-      return false;
-    }
+    final index = await _db.getSyncIndex() ?? SyncIndex();
+    return _uploadJson('index', 'main', index.toJson());
   }
 
   void _validateRecordingMetadata(AttachedFile file) {
@@ -921,27 +962,12 @@ class SyncService extends ChangeNotifier {
           continue;
         }
         final encrypted = await _encryption.encryptBytes(chunk);
-        final upload = await _syncPost('/api/sync/upload', {
+        await _uploadBlob({
           'blobType': _recordingBlobType,
           'blobId': blobId,
           'checksum': file.sha256,
-          'expectedVersion': 0,
-        });
-        _checkResponse(upload, 'recording upload URL');
-        final data = jsonDecode(upload.body);
-        final put = await _http.put(Uri.parse(data['uploadUrl']),
-            headers: {'Content-Type': 'application/octet-stream'},
-            body: encrypted);
-        _checkResponse(put, 'recording upload');
-        final commit = await _syncPost('/api/sync/commit', {
-          'blobType': _recordingBlobType,
-          'blobId': blobId,
-          's3Key': data['s3Key'],
-          'checksum': file.sha256,
-          'size': encrypted.length,
           'isDeleted': false,
-        });
-        _checkResponse(commit, 'recording commit');
+        }, encrypted);
         _setRecordingProgress(index, _totalRecordingChunks);
       }
     } finally {
@@ -1168,10 +1194,6 @@ class SyncService extends ChangeNotifier {
     }
   }
 
-  // Alias for fullSync (used by settings screen)
-  Future<void> fullSync() async {
-    await forceFullSync();
-  }
 }
 
 // Internal sync entry class

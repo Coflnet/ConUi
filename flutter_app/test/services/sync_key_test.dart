@@ -1,15 +1,20 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:relationship_manager/models/models.dart';
+import 'package:relationship_manager/services/database_service.dart';
 import 'package:relationship_manager/services/auth_service.dart';
 import 'package:relationship_manager/services/encryption_service.dart';
 import 'package:relationship_manager/services/sync_key_store.dart';
 import 'package:relationship_manager/services/sync_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../backup/fake_destination.dart';
 import '../support/test_database.dart';
 
 void main() {
@@ -21,14 +26,28 @@ void main() {
   String? wrapped;
   var legacy = false;
   var offline = false;
+  var truncated = false;
+  final receipt = 'f' * 64;
+  var invalidReceipt = false;
+  var loseResetResponse = false;
+  late TempDirBackupDestinationProvider destination;
 
-  Future<SyncService> device() async {
-    final db = createTestDatabaseService();
+  Future<SyncService> device([DatabaseService? database]) async {
+    final db = database ?? createTestDatabaseService();
     await db.initialize();
-    return SyncService(db, auth);
+    return SyncService(
+      db,
+      auth,
+      archiveDestination: destination,
+      httpClient: MockClient((_) async => http.Response('', 200)),
+    );
   }
 
   setUp(() async {
+    final dir = await Directory.systemTemp.createTemp('sync-archive');
+    addTearDown(() => dir.delete(recursive: true));
+    destination = TempDirBackupDestinationProvider(dir);
+    invalidReceipt = truncated = loseResetResponse = false;
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({
       'user_id': 'owner',
@@ -66,13 +85,65 @@ void main() {
             }
             id = body['keyId'];
             return http.Response('', 200);
+          case '/api/sync/key/export':
+            expect(r.headers['Authorization'], 'Bearer token');
+            final zip = Archive()
+              ..add(ArchiveFile.string('README.txt', 'Synthetic archive'))
+              ..add(
+                ArchiveFile.string(
+                  'sync-archive.json',
+                  jsonEncode({
+                    'version': 1,
+                    'userId': 'owner',
+                    'keyId': id,
+                    'wrappedKey': wrapped,
+                    'blobFiles': [],
+                  }),
+                ),
+              )
+              ..add(ArchiveFile.string(
+                'receipt.txt',
+                invalidReceipt ? 'invalid' : receipt,
+              ));
+            final bytes = ZipEncoder().encode(zip);
+            return http.Response.bytes(
+              truncated ? bytes.sublist(0, 100) : bytes,
+              200,
+            );
+          case '/api/sync/key/reset':
+            final body = jsonDecode(r.body);
+            expect(body['expectedKeyId'], id);
+            expect(body['exportReceipt'], receipt);
+            expect(body['keyId'], isNot(id));
+            id = body['keyId'];
+            wrapped = null;
+            if (loseResetResponse) {
+              throw http.ClientException('Lost reset response');
+            }
+            return http.Response('', 200);
+          case '/api/sync/upload':
+            expect(r.headers['X-Con-Sync-Key'], id);
+            return http.Response(
+              '{"uploadUrl":"https://storage.test/blob","s3Key":"key"}',
+              200,
+            );
+          case '/api/sync/commit':
+            expect(r.headers['X-Con-Sync-Key'], id);
+            return http.Response('', 200);
           case '/api/sync/key/backup':
             final body = jsonDecode(r.body);
-            expect(body.keys, unorderedEquals(['keyId', 'wrappedKey']));
+            if (wrapped == null) {
+              expect(body['requireEmpty'], isTrue);
+            } else {
+              expect(body['expectedWrappedKey'], wrapped);
+            }
             expect(body['keyId'], id);
             wrapped = body['wrappedKey'];
             return http.Response('', 200);
           case '/api/sync/updates':
+            if (r.headers['X-Con-Sync-Key'] != id) {
+              return http.Response('{"slug":"sync_key_conflict"}', 409);
+            }
             expect(r.headers['X-Con-Sync-Key'], id);
             return http.Response('{"entries":[],"latestVersion":0}', 200);
           default:
@@ -117,6 +188,90 @@ void main() {
     },
   );
 
+  test('a reset elsewhere locks a live session and reports the changed key after restart', () async {
+    await sync.prepareEncryption();
+    id = 'a' * 64;
+    await sync.forceFullSync();
+    expect(sync.isUnlocked, isFalse);
+    expect(sync.lastError, 'sync_key_conflict');
+    final restarted = await device();
+    expect(await restarted.prepareEncryption(), isFalse);
+    expect(restarted.lastError, 'sync_key_conflict');
+    expect(restarted.needsEncryptionPassword, isTrue);
+  });
+
+  test(
+    'reset stays blocked after cancelled, failed or truncated exports',
+    () async {
+      id = 'a' * 64;
+      expect(await sync.prepareEncryption(), isFalse);
+      await expectLater(sync.startNewSync(), throwsStateError);
+      destination.cancelNextPrepare = true;
+      await expectLater(sync.saveCloudArchive('en'), throwsStateError);
+      await expectLater(sync.startNewSync(), throwsStateError);
+      offline = true;
+      await expectLater(sync.saveCloudArchive('de'), throwsStateError);
+      offline = false;
+      invalidReceipt = true;
+      await expectLater(sync.saveCloudArchive('en'), throwsFormatException);
+      await expectLater(sync.startNewSync(), throwsStateError);
+      invalidReceipt = false;
+      truncated = true;
+      await expectLater(sync.saveCloudArchive('de'), throwsA(anything));
+      await expectLater(sync.startNewSync(), throwsStateError);
+      expect(writes, isEmpty);
+      expect(destination.dir.listSync(), isEmpty);
+    },
+  );
+
+  for (final lostResponse in [false, true]) {
+    test(
+      'reset requeues synced stories and metadata even after restart (lost response: $lostResponse)',
+      () async {
+        id = 'a' * 64;
+        final db = createTestDatabaseService();
+        final client = await device(db);
+        final story = Event(title: 'Saved story', dateTime: DateTime(1952));
+        await db.saveEvent(story, recordPendingChange: false);
+        await db.savePerson(
+          Person(name: 'Fictional'),
+          recordPendingChange: false,
+        );
+        await db.saveSyncIndex(SyncIndex(lastSyncTimestamp: 42));
+        expect(await client.prepareEncryption(), isFalse);
+        await client.saveCloudArchive('en');
+        expect(destination.dir.listSync(), hasLength(1));
+        loseResetResponse = lostResponse;
+        if (lostResponse) {
+          await expectLater(
+            client.startNewSync(),
+            throwsA(isA<http.ClientException>()),
+          );
+          final reopened = await device(db);
+          expect(await reopened.prepareEncryption(), isTrue);
+          await reopened.forceFullSync();
+        } else {
+          await client.startNewSync();
+          expect(client.lastError, isNull);
+          expect(client.isUnlocked, isTrue);
+        }
+        expect((await db.getEvent(story.id))!.title, story.title);
+        expect(await db.getPendingChanges(), isEmpty);
+        expect((await SyncKeyStore.exportKey())!['keyId'], id);
+        expect(
+          writes.where((r) => r.url.path.endsWith('/reset')),
+          hasLength(1),
+        );
+        expect(
+          writes
+              .where((r) => r.url.path.endsWith('/commit'))
+              .map((r) => jsonDecode(r.body)['blobType']),
+          ['person', 'event_month', 'index'],
+        );
+      },
+    );
+  }
+
   test('password recovery is opt-in, authenticated and removable', () async {
     const password = 'optional key recovery';
     await sync.prepareEncryption();
@@ -138,6 +293,12 @@ void main() {
     expect(writes, hasLength(2));
     await second.recoverAndSync(password);
     expect(second.accountEncryption!.exportKey(), key);
+    await expectLater(second.setPasswordBackup(null), throwsStateError);
+    await expectLater(
+      second.setPasswordBackup('replacement'),
+      throwsStateError,
+    );
+    await second.saveCloudArchive('en');
     await second.setPasswordBackup(null);
     expect(wrapped, isNull);
     expect(second.hasPasswordBackup, isFalse);

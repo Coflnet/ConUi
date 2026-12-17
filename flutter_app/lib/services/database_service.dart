@@ -447,6 +447,22 @@ class DatabaseService extends ChangeNotifier {
 
   // ==================== PENDING CHANGES ====================
 
+  Future<void> queueNewSync() async {
+    final db = await database;
+    final timestamp = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.delete('sync_index');
+      for (final type in ['person', 'place', 'object', 'connection', 'event']) {
+        await txn.rawInsert('''
+          INSERT OR IGNORE INTO pending_changes
+            (id, entity_type, entity_id, operation, data, created_at, synced)
+          SELECT 'reset_' || ? || '_' || id, ?, id, 'create', data, ?, 0
+          FROM ${type}s WHERE is_deleted = 0
+        ''', [type, type, timestamp]);
+      }
+    });
+  }
+
   Future<void> _addPendingChange(String entityType, String entityId,
       String operation, Map<String, dynamic> data) async {
     final db = await database;
@@ -689,19 +705,20 @@ class DatabaseService extends ChangeNotifier {
     final batch = db.batch();
 
     for (final event in events) {
-      batch.insert(
-        'events',
-        {
-          'id': event.id,
-          'month_key': event.monthKey,
-          'data': jsonEncode(event.toJson()),
-          'version': event.updatedAt.millisecondsSinceEpoch,
-          'created_at': event.createdAt.toIso8601String(),
-          'updated_at': event.updatedAt.toIso8601String(),
-          'is_deleted': event.isDeleted ? 1 : 0,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      // Uploads read the current month from this table. Never replace a
+      // pending local edit with the old cloud copy during a retry.
+      batch.rawInsert('''
+        INSERT OR REPLACE INTO events
+          (id, month_key, data, version, created_at, updated_at, is_deleted)
+        SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+          SELECT 1 FROM pending_changes
+          WHERE entity_type = 'event' AND entity_id = ? AND synced = 0
+        )
+      ''', [
+        event.id, event.monthKey, jsonEncode(event.toJson()),
+        event.updatedAt.millisecondsSinceEpoch, event.createdAt.toIso8601String(),
+        event.updatedAt.toIso8601String(), event.isDeleted ? 1 : 0, event.id,
+      ]);
     }
 
     await batch.commit(noResult: true);
