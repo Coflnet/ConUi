@@ -124,24 +124,37 @@ class SharingService extends ChangeNotifier {
     if (!auth.isAuthenticated || auth.userId == null) {
       throw const SharingFailure('share_sign_in_required');
     }
-    final response = await (body == null
-            ? auth.authenticatedGet('/api/sharing$path')
-            : auth.authenticatedPost('/api/sharing$path', body,
-                syncKeyId: sync.accountEncryption?.keyId))
-        .timeout(const Duration(seconds: 18));
+    final response = body == null
+        ? await auth.readWithRetry('/api/sharing$path')
+        : await auth.authenticatedPost('/api/sharing$path', body,
+            syncKeyId: sync.accountEncryption?.keyId)
+            .timeout(const Duration(seconds: 18));
     if (session != _session) {
       throw const SharingFailure('share_account_changed');
     }
-    return _decode(response);
+    try {
+      return _decode(response);
+    } on SharingFailure catch (error) {
+      if (error.code == 'sync_key_conflict') sync.lockEncryption();
+      rethrow;
+    }
   }
 
   dynamic _decode(http.Response response) {
     if (response.statusCode == 204) return null;
-    final body = jsonDecode(response.body);
-    if (response.statusCode >= 200 && response.statusCode < 300) return body;
-    throw SharingFailure(body is Map
-        ? (body['slug'] as String? ?? 'share_unavailable')
-        : 'share_unavailable');
+    if (response.statusCode == 401) {
+      throw const SharingFailure('share_sign_in_required');
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return jsonDecode(response.body);
+    }
+    try {
+      final body = jsonDecode(response.body);
+      if (body case {'slug': final String slug}) throw SharingFailure(slug);
+    } on FormatException {
+      // Gateways can return HTML or an empty response.
+    }
+    throw SharingFailure('share_http_${response.statusCode}');
   }
 
   Future<void> refresh({bool publish = true}) {
@@ -245,7 +258,6 @@ class SharingService extends ChangeNotifier {
       'keyProof': ShareCrypto.keyProof(key),
       if (sendEmail) 'emailSecret': ShareCrypto.encodeKey(secret),
     }));
-    await refresh(publish: false);
     return (uri: InviteLink(id, secret).url(auth.baseUrl), grant: grant);
   }
 
@@ -1005,6 +1017,7 @@ class SharingService extends ChangeNotifier {
     try {
       final preferences = await SharedPreferences.getInstance();
       final edits = await _readEditQueue(preferences);
+      if (edits.isEmpty) return;
       for (final item in edits.entries.toList()) {
         if (session != _session) return;
         final draft = Map<String, dynamic>.from(item.value);

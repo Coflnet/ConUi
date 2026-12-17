@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../services/auth_service.dart';
 import '../services/sync_service.dart';
+import '../widgets/support_report.dart';
 import '../widgets/sync_prompt.dart';
 import 'pairing.dart';
 import 'qr_display.dart';
@@ -140,6 +141,8 @@ class _PairingScreenState extends State<_PairingScreen> {
             PairingError.wrongAccount => l10n.qrWrongAccount,
             _ => l10n.qrFailed,
           }, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          if (_error == PairingError.failed)
+            supportReportButton(context, l10n.qrAdd, 'pairing_failed'),
         ];
       case _Step.scanning:
         final text = session!.code.encode();

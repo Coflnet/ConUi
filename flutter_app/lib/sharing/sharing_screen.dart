@@ -11,6 +11,7 @@ import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/sync_service.dart';
 import '../widgets/account_required_dialog.dart';
+import '../widgets/support_report.dart';
 import '../widgets/sync_prompt.dart';
 import 'invite_link.dart';
 import 'pairing_screen.dart' deferred as pairing;
@@ -28,7 +29,11 @@ String sharingPermission(AppLocalizations l10n, String permission) =>
       _ => l10n.sharingView,
     };
 
-String sharingError(AppLocalizations l10n, Object error) => switch (error) {
+String? sharingError(AppLocalizations l10n, Object error) => switch (error) {
+      SharingFailure(code: 'share_sign_in_required') => l10n.sessionExpired,
+      SharingFailure(code: 'share_unlock_required') => l10n.sharingUnlock,
+      SharingFailure(code: 'sync_key_conflict') => l10n.syncKeyChanged,
+      SharingFailure(code: 'storage_unavailable') => l10n.syncStorageUnavailable,
       SharingFailure(code: 'share_own_invite') => l10n.qrSameAccount,
       SharingFailure(code: 'share_not_found') => l10n.qrInviteExpired,
       SharingFailure(code: 'qr_load') => l10n.qrLoadError,
@@ -41,12 +46,47 @@ String sharingError(AppLocalizations l10n, Object error) => switch (error) {
       SharingFailure(code: 'share_key_missing') => l10n.sharingOpenAgain,
       SharingFailure(code: 'share_rotation_required') =>
         l10n.sharingRotateRequired,
-      _ => l10n.sharingFailed,
+      _ => null,
     };
 
+String _sharingReason(Object error) {
+  if (error is TimeoutException) return 'share_timeout';
+  if (error is SharingFailure &&
+      RegExp(r'^share_http_[0-9]{3}$').hasMatch(error.code)) {
+    return error.code;
+  }
+  return switch (error) {
+    SharingFailure(code: 'share_sign_in_required') => 'share_http_401',
+    SharingFailure(code: 'storage_unavailable') => 'storage_unavailable',
+    SharingFailure(code: 'sync_key_conflict') => 'sync_key_conflict',
+    SharingFailure(code: 'qr_load') => 'qr_load',
+    _ => 'sharing_failed',
+  };
+}
+
 void showSharingError(BuildContext context, Object error) {
+  final l10n = AppLocalizations.of(context);
+  final message = sharingError(l10n, error);
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(sharingError(AppLocalizations.of(context), error))));
+      content: Text(message ?? l10n.sharingFailed),
+      action: message == null || error is SharingFailure && error.code == 'qr_load'
+          ? SnackBarAction(
+              label: l10n.supportReportTitle,
+              onPressed: () {
+                if (context.mounted) {
+                  showSupportReport(context, operation: l10n.sharingTitle,
+                      reason: _sharingReason(error));
+                }
+              })
+          : null));
+}
+
+Future<bool> _unlockForSharing(BuildContext context) async {
+  final sync = context.read<SyncService>();
+  final account = sync.accountId;
+  if (sync.isUnlocked) return true;
+  return await syncWithPrompts(context, unlockOnly: true) &&
+      context.mounted && (account == null || sync.accountId == account);
 }
 
 class SharingScreen extends StatefulWidget {
@@ -62,6 +102,7 @@ class _SharingScreenState extends State<SharingScreen> {
   InviteLink? _invite;
   Map<String, dynamic>? _preview;
   Object? _error;
+  VoidCallback? _retry;
   bool _sponsor = false;
   bool _shareBack = false;
   bool _requested = false;
@@ -75,32 +116,64 @@ class _SharingScreenState extends State<SharingScreen> {
     });
   }
 
-  Future<void> _run(Future<void> Function() task) async {
+  Future<void> _run(Future<void> Function() task,
+      {VoidCallback? retry}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
+      _retry = null;
     });
     try {
       await task();
-    } catch (error) {
-      if (mounted) setState(() => _error = error);
+    } catch (failure) {
+      if (!mounted) return;
+      var error = failure;
+      if (error case SharingFailure(code: 'share_sign_in_required')) {
+        final signedIn = await showAccountRequiredDialog(context,
+            message: AppLocalizations.of(context).sessionExpired);
+        if (!mounted) return;
+        if (signedIn) {
+          // Reload the current account, never replay a write after sign-in.
+          try {
+            await _refresh();
+            return;
+          } catch (refreshError) {
+            error = refreshError;
+          }
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _error = error;
+          _retry = retry;
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _load() => _run(() async {
-        final service = context.read<SharingService>();
-        if (!service.auth.isAuthenticated) return;
-        if (_invite != null) {
-          _preview = null;
-          final preview = await service.preview(_invite!.id);
-          if (mounted) setState(() => _preview = preview);
-        } else {
-          await service.refresh();
+  Future<void> _load() => _run(_refresh, retry: _load);
+
+  Future<void> _refresh() async {
+    final service = context.read<SharingService>();
+    if (!service.auth.isAuthenticated) return;
+    if (_invite != null) {
+      _preview = null;
+      final preview = await service.preview(_invite!.id);
+      if (mounted) setState(() => _preview = preview);
+    } else {
+      final sync = service.sync;
+      if (!sync.isUnlocked && !sync.isSyncing && !sync.needsEncryptionPassword) {
+        await sync.prepareEncryption();
+        if (sync.sessionExpired) {
+          throw const SharingFailure('share_sign_in_required');
         }
-      });
+      }
+      await service.refresh();
+    }
+  }
 
   Future<void> _signIn({bool switchAccount = false}) async {
     final auth = context.read<AuthService>();
@@ -111,7 +184,7 @@ class _SharingScreenState extends State<SharingScreen> {
 
   Future<void> _accept() async {
     final service = context.read<SharingService>();
-    if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
+    if (!await _unlockForSharing(context)) return;
     if (!mounted) return;
     await _run(() async {
       await service.requestAccess(_invite!,
@@ -135,11 +208,7 @@ class _SharingScreenState extends State<SharingScreen> {
       return;
     }
     if (!mounted) return;
-    if (code == null &&
-        !service.sync.isUnlocked &&
-        !await syncWithPrompts(context)) {
-      return;
-    }
+    if (code == null && !await _unlockForSharing(context)) return;
     try {
       await pairing.loadLibrary();
       if (mounted) await pairing.open(context, code);
@@ -177,14 +246,25 @@ class _SharingScreenState extends State<SharingScreen> {
     if (mounted) await _load();
   }
 
-  Future<void> _newInvite(SharingService service) async {
-    if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
+  Future<void> _newInvite(SharingService service,
+      {String email = '', bool sendEmail = false}) async {
+    if (!await _unlockForSharing(context)) return;
     if (!mounted) return;
-    await _run(() => service.refresh(publish: false));
-    if (!mounted || _error != null) return;
+    final account = service.auth.userId;
+    void retry() {
+      if (service.auth.userId == account) {
+        _newInvite(service, email: email, sendEmail: sendEmail);
+      } else {
+        _load();
+      }
+    }
+    await _run(() => service.refresh(publish: false), retry: retry);
+    if (!mounted || _error != null || service.auth.userId != account ||
+        !service.sync.isUnlocked) {
+      return;
+    }
     final l10n = AppLocalizations.of(context);
-    var sendEmail = false;
-    var email = '';
+    sendEmail = sendEmail && service.emailAvailable;
     final choice = await showDialog<bool>(
         context: context,
         builder: (context) => StatefulBuilder(
@@ -193,7 +273,9 @@ class _SharingScreenState extends State<SharingScreen> {
                 title: Text(l10n.sharingInvite),
                 content: Column(mainAxisSize: MainAxisSize.min, children: [
                   Text(l10n.sharingCollectionInvite),
-                  TextField(
+                  const SizedBox(height: 16),
+                  TextFormField(
+                      initialValue: email,
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(labelText: l10n.sharingEmail),
                       onChanged: (value) => update(() => email = value.trim())),
@@ -216,25 +298,32 @@ class _SharingScreenState extends State<SharingScreen> {
                 ],
               ),
             ));
-    if (choice != true || !mounted) return;
+    if (choice != true || !mounted || service.auth.userId != account) return;
+    ShareGrant? grant;
     await _run(() async {
       final created = await service.invite(email.isEmpty ? null : email,
           sendEmail: sendEmail);
-      if (created.grant.premiumNotice) {
-        await service.premiumNotice(service.userId, created.grant.id);
-      }
+      grant = created.grant;
       if (!mounted) return;
       if (created.grant.data['emailDeliveryFailed'] == true) {
         showSharingError(
             context, const SharingFailure('share_email_unavailable'));
       }
       await _showInvite(l10n, created.uri);
+    }, retry: retry);
+    final invited = grant;
+    if (!mounted || invited == null || service.auth.userId != account) return;
+    await _run(() async {
+      await service.refresh(publish: false);
+      if (invited.premiumNotice) {
+        await service.premiumNotice(service.userId, invited.id);
+      }
       if (mounted) {
         await Navigator.push(
             context,
             MaterialPageRoute<void>(
                 builder: (_) =>
-                    ShareStorySelectionScreen(grant: created.grant)));
+                    ShareStorySelectionScreen(grant: invited)));
       }
     });
   }
@@ -287,10 +376,8 @@ class _SharingScreenState extends State<SharingScreen> {
                   onPressed: _busy ? null : _load),
             ]),
         body: ListView(padding: const EdgeInsets.all(16), children: [
-          if (_busy) const LinearProgressIndicator(),
-          if (_error != null)
-            Text(sharingError(l10n, _error!),
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          if (_busy && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator(),
+          if (_error != null) _recovery(l10n),
           if (_requested) Text(l10n.sharingRequested),
           if (_invite == null) ...[
             ListTile(
@@ -368,12 +455,12 @@ class _SharingScreenState extends State<SharingScreen> {
                 subtitle: Text(l10n.qrPersonHint),
                 onTap: _busy ? null : () => _newInvite(service)),
             const Divider(),
-            if (!unlocked)
+            if (!unlocked && _error == null)
               ListTile(
                   leading: const Icon(Icons.lock_open),
                   title: Text(l10n.sharingUnlock),
-                  onTap: () async {
-                    if (await syncWithPrompts(context) && mounted) {
+                  onTap: _busy ? null : () async {
+                    if (await _unlockForSharing(context) && mounted) {
                       await _load();
                     }
                   }),
@@ -385,8 +472,9 @@ class _SharingScreenState extends State<SharingScreen> {
                   in service.outgoing.where((g) => g.status == 'requested'))
                 _grantTile(l10n, service, grant),
             ],
-            Text(l10n.sharingOutgoing,
-                style: Theme.of(context).textTheme.titleMedium),
+            if (service.outgoing.any((grant) => grant.status != 'requested'))
+              Text(l10n.sharingOutgoing,
+                  style: Theme.of(context).textTheme.titleMedium),
             for (final grant
                 in service.outgoing.where((g) => g.status != 'requested'))
               _grantTile(l10n, service, grant),
@@ -409,8 +497,9 @@ class _SharingScreenState extends State<SharingScreen> {
                       await _run(() => service.saveSet(name, selected));
                     }
                   }),
-            Text(l10n.sharingIncoming,
-                style: Theme.of(context).textTheme.titleMedium),
+            if (service.incoming.isNotEmpty)
+              Text(l10n.sharingIncoming,
+                  style: Theme.of(context).textTheme.titleMedium),
             for (final grant in service.incoming)
               _grantTile(l10n, service, grant),
             for (final entry in service.entries.values.where((entry) =>
@@ -423,6 +512,43 @@ class _SharingScreenState extends State<SharingScreen> {
               sharedPersonTile(context, entry),
           ],
         ]));
+  }
+
+  Widget _recovery(AppLocalizations l10n) {
+    final error = _error!;
+    final message = sharingError(l10n, error);
+    final loading = _retry == _load;
+    final code = error is SharingFailure ? error.code : null;
+    final expired = code == 'share_sign_in_required';
+    final locked = code == 'sync_key_conflict' || code == 'share_unlock_required';
+    final operation = _invite != null ? l10n.sharingAccept
+        : loading ? l10n.sharingRefresh
+        : _retry != null ? l10n.sharingInvite : l10n.sharingTitle;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Semantics(
+        liveRegion: true,
+        child: Text(message ?? (loading && _invite == null
+                ? l10n.sharingLoadFailed : l10n.sharingFailed),
+            style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      ),
+      if (message == null || expired || locked || code == 'storage_unavailable')
+        Wrap(children: [
+          if (expired)
+            FilledButton(onPressed: _signIn, child: Text(l10n.loginAccountButton))
+          else if (locked)
+            FilledButton(onPressed: () async {
+              if (await _unlockForSharing(context) && mounted) {
+                (_retry ?? _load)();
+              }
+            }, child: Text(l10n.sharingUnlock))
+          else
+            FilledButton.icon(
+                onPressed: _retry ?? _load,
+                icon: const Icon(Icons.refresh),
+                label: Text(_retry == null ? l10n.sharingRefresh : l10n.commonRetry)),
+          supportReportButton(context, operation, _sharingReason(error)),
+        ]),
+    ]);
   }
 
   Widget _grantTile(
@@ -515,10 +641,10 @@ class _SharingScreenState extends State<SharingScreen> {
             ));
     if (!mounted || action == null) return;
     if (action == 'shareBack') {
-      if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
+      if (!await _unlockForSharing(context)) return;
       await _run(() => service.shareBack(grant));
     } else if (action == 'manage') {
-      if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
+      if (!await _unlockForSharing(context)) return;
       if (mounted) {
         await Navigator.push(
             context,
@@ -575,7 +701,7 @@ class _SharingScreenState extends State<SharingScreen> {
                   ]));
       if (confirm == true) await _run(() => service.revoke(grant));
     } else if (action == 'approve') {
-      if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
+      if (!await _unlockForSharing(context)) return;
       if (mounted) await _run(() => service.approve(grant));
     } else {
       await _run(() => service.setPermission(grant, action));
@@ -1198,7 +1324,7 @@ class StoryAudienceTile extends StatelessWidget {
             return;
           }
           if (!context.mounted) return;
-          if (!service.sync.isUnlocked && !await syncWithPrompts(context)) {
+          if (!await _unlockForSharing(context)) {
             return;
           }
           if (!context.mounted) return;
@@ -1234,7 +1360,7 @@ Future<void> showPersonShare(BuildContext context, Person person) async {
   final service = context.read<SharingService>();
   final l10n = AppLocalizations.of(context);
   try {
-    if (!service.sync.isUnlocked && !await syncWithPrompts(context)) return;
+    if (!await _unlockForSharing(context)) return;
     if (!context.mounted) return;
     await service.refresh(publish: false);
     final events = (await service.db.getEvents())
