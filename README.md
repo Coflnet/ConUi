@@ -24,6 +24,8 @@ For example, “Anna and Ben have two children, Clara and David” suggests four
 
 Tap a place suggestion below the transcript to reuse an existing map pin. Suggestions include names explicitly given to the location in earlier saved stories, such as “We call this place The Willows” or “Dieser Ort heißt Seeblick”. A mention alone leaves your chosen location unchanged.
 
+Refreshing the web app restores the current tab and navigation stack, including the selected story month, detail pages and sharing settings. Each browser tab keeps its own destinations. Refreshing an open invitation reopens its existing QR code when available. Camera, pairing and editing sessions return to their parent view.
+
 Unfinished forms warn before a browser refresh or tab close; in-app back navigation offers Save draft, Discard or Keep editing.
 
 Microphone capture requests a screen wake lock to prevent automatic dimming and locking, and releases it on stop, failure or disposal. Wake-lock denial does not interrupt recording; manual locking, backgrounding and OS power policy can still suspend capture. Web hiding/closing retains the existing best-effort stop and durable-audio recovery. `deployment/e2e/wake_lock.py` checks real browser acquisition/release plus denied and delayed requests using a synthetic microphone and mocked transcription.
@@ -284,12 +286,16 @@ requests outside the local build are blocked.
 ### Sync keys and backups
 
 To add another device, sign in to the **same account** on both. On the
-unlocked device open **Settings → Sharing & sync → My devices → Add my own device**.
+unlocked device open **Settings → Sharing & sync → Add device → Show pairing code**.
 Choose **Scan QR code** there on the new device, or copy and paste the
 pairing code. Compare the eight digits on both screens. Only send the key
 if both devices are yours and the numbers match. Select **Sync now** on the
 new device. A pairing works once and expires after five minutes. If you
 cancel or lose the connection, start again with a fresh code.
+
+If you open your own story invitation, choose **Add device** in the sender’s
+invitation window and scan the new pairing code on the receiving device.
+Only the device pairing code can be used to transfer a sync key.
 
 Pairing gives a device access to all synced data. To invite someone with
 their own account, choose **Invite someone** under **Sharing & sync**.

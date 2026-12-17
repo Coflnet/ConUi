@@ -44,8 +44,10 @@ async function openSharing(context) {
 }
 
 async function deviceMenu(page, action) {
-  await button(page, 'My devices').click();
-  await page.getByLabel(action, {exact: true}).or(page.getByText(action, {exact: true})).first().click();
+  const add = button(page, 'Add device');
+  await add.or(button(page, action)).first().waitFor();
+  if (await add.isVisible()) await add.click();
+  await button(page, action).click();
 }
 
 async function startScan(page, pairing) {
@@ -117,7 +119,7 @@ async function run(browser) {
   console.log('PASS guest can scan or paste before sign-in and creating an invitation requires sign-in');
 
   const a = await device(browser, 'owner');
-  await deviceMenu(a.page, 'Add my own device');
+  await deviceMenu(a.page, 'Show pairing code');
   await button(a.page, 'Copy pairing code').click();
   const code = await a.page.evaluate(() => navigator.clipboard.readText());
   assert.match(code, /^con-pair:1:[a-f0-9-]{36}:[A-Za-z0-9_-]{43}$/);
@@ -145,6 +147,7 @@ async function run(browser) {
   await b.page.getByText(/expired or was already used/).waitFor();
   console.log('PASS permission retry, scan, refusal, confirmation, sync and replay', a.parts, other.parts, b.parts);
   await button(a.page, 'Close').click();
+  await a.page.getByRole('button', {name: /^Back/}).click();
   // The first tap creates one QR invitation. All sharing actions use its exact URL.
   let attempts = 0;
   a.page.on('request', r => { if (r.url().endsWith('/api/sharing/invites')) attempts++; });
@@ -152,6 +155,12 @@ async function run(browser) {
   await button(a.page, 'Copy link').click();
   const link = await a.page.evaluate(() => navigator.clipboard.readText());
   assert.match(link, /\/invite\/[a-f0-9-]{36}#[A-Za-z0-9_-]{43}$/);
+  await a.page.reload({waitUntil: 'domcontentloaded'});
+  await a.page.locator('flt-semantics-placeholder').evaluate(el => el.click());
+  await button(a.page, 'Copy link').click();
+  assert.equal(await a.page.evaluate(() => navigator.clipboard.readText()), link);
+  assert.equal(attempts, 1);
+  console.log('PASS refresh reopens the existing invitation without creating another');
   await a.page.evaluate(() => {
     window.open = url => { window.testDraft = url; return null; };
     navigator.canShare = () => true;
@@ -191,13 +200,24 @@ async function run(browser) {
   await direct.close();
   console.log('PASS opening the full invitation URL reaches the same account preview');
   await button(b.page, 'Close').click();
+  await b.page.getByRole('button', {name: /^Back/}).click();
   await enter(b.page, link);
   await b.page.locator('flt-semantics-host').getByText(/This is your own invitation/).waitFor();
   await button(other.page, 'Close').click();
+  await other.page.getByRole('button', {name: /^Back/}).click();
   await scan(other.page, a.page);
   await button(other.page, 'Request access').click();
   await other.page.getByText('Access requested. The sender needs to approve it.', {exact: true}).waitFor();
-  console.log('PASS same-account warning and cross-account invitation request');
+  console.log('PASS cross-account invitation request');
+  await button(a.page, 'Add device').click();
+  await button(a.page, 'Copy pairing code').waitFor();
+  await scan(b.page, a.page, true);
+  assert.equal(await a.page.getByText(number).innerText(), await b.page.getByText(number).innerText());
+  assert.equal(sent.length, 1);
+  await button(a.page, 'Numbers match – send key').click();
+  await b.page.getByText(/Device added/).waitFor();
+  assert.equal(sent.length, 2);
+  console.log('PASS same-account invitation switches to device pairing on both ends with explicit confirmation');
 }
 
 (async () => {
