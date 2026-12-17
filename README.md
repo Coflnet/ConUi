@@ -114,7 +114,10 @@ cd backend
 dotnet test RelationshipManager.sln
 ```
 
-`RelationshipManager.Api.Tests` (NUnit) needs neither Cassandra nor S3 nor a running Docker stack: Cassandra/S3/Firebase/transcription are all substituted with in-memory fakes, and the app is booted directly (via `RelationshipManagerApp.Build`) on a real loopback Kestrel server for the request-level tests.
+The default NUnit suite uses in-memory stores and starts a loopback Kestrel
+server for request tests. To include the schema migration and reset tests against
+disposable local ScyllaDB, run `CONUI_TEST_LOCAL_SCYLLA=1 CASSANDRA__HOSTS=127.0.0.1 dotnet test`
+from `backend/`. This test creates and drops its own randomly named keyspace.
 
 ## Configuration
 
@@ -131,7 +134,7 @@ Every key below can be set via `appsettings*.json` or the matching environment v
 | `CASSANDRA:HOSTS` | `CASSANDRA__HOSTS` | Comma-separated Cassandra/Scylla contact points. | `localhost` (Development) |
 | `CASSANDRA:KEYSPACE` | `CASSANDRA__KEYSPACE` | Keyspace name; created automatically if it doesn't exist (alphanumeric/underscore only). | `relationship_manager` (Development) |
 | `CASSANDRA:USER` / `CASSANDRA:PASSWORD` | `CASSANDRA__USER` / `CASSANDRA__PASSWORD` | Cassandra credentials. | `cassandra`/`cassandra` (Development) |
-| `CASSANDRA:REPLICATION_CLASS` / `CASSANDRA:REPLICATION_FACTOR` | `CASSANDRA__REPLICATION_CLASS` / `CASSANDRA__REPLICATION_FACTOR` | Replication used only when creating the keyspace. | `NetworkTopologyStrategy`/`3` in code; `SimpleStrategy`/`1` in Development |
+| `CASSANDRA:REPLICATION_CLASS` / `CASSANDRA:REPLICATION_FACTOR` | `CASSANDRA__REPLICATION_CLASS` / `CASSANDRA__REPLICATION_FACTOR` | Replication used only when creating the keyspace. | `NetworkTopologyStrategy` with 3 replicas by default and 1 in Development |
 | `CASSANDRA:TLS:CA_CERT_PATH` / `CERT_PATH` / `KEY_PATH` / `SERVER_NAME` | `CASSANDRA__TLS__CA_CERT_PATH` / `CASSANDRA__TLS__CERT_PATH` / `CASSANDRA__TLS__KEY_PATH` / `CASSANDRA__TLS__SERVER_NAME` | Per-service PEM client certificate (cert chain + private key) for Scylla. When any `CASSANDRA:TLS:*` key is present all four are required and take precedence over the `X509Certificate_*` keys below. The server must chain to `CA_CERT_PATH` only and carry `SERVER_NAME` (DNS SAN, or CN without SANs); a renewed client certificate is picked up for new connections. Client intermediates are added to the CurrentUser CA store, so `HOME` must be writable. | unset (falls back to `X509Certificate_*`) |
 | `CASSANDRA:X509Certificate_PATHS` | `CASSANDRA__X509Certificate_PATHS` | Comma-separated PFX client certificate file(s) for TLS, used when `CASSANDRA:TLS` is absent. | unset (TLS off) |
 | `CASSANDRA:X509Certificate_PASSWORD` | `CASSANDRA__X509Certificate_PASSWORD` | Password for the client certificate(s). Required if `X509Certificate_PATHS` is set. | - |
@@ -294,6 +297,14 @@ scan the invitation in the same scanner or paste its link, then request
 access for you to approve. Keep invitation links private. Camera access
 is requested when scanning, and web scanning needs HTTPS or localhost.
 
+```text
+Sign in → check account and key
+  First sync or matching device key → sync
+  Missing or changed key → pair a device, use your password or restore a backup → sync
+                         → forgot password → save encrypted cloud ZIP → type RESET
+                           → upload this device with a new key → offer password recovery
+```
+
 The first device to sync an empty account generates a random key and stores it
 locally. Signing out keeps the key on that device. Clearing app or browser data
 can remove it. In Settings, you can optionally save a password-encrypted copy
@@ -311,11 +322,37 @@ session. Enter it once to verify existing data and save the key locally. Old
 ZIP files can recover their contents but contain no sync key. Without the
 original password or a saved key, the server cannot recover encrypted stories.
 
+**Forgot password? Start new sync** downloads the encrypted cloud archive before
+you can confirm deletion. Keep that ZIP. If you later find the old password or
+key, choose **Settings → Restore from backup**. Con can use a matching key still
+on the device, or you can paste the `key` value from an old `sync-key.json`.
+Restore merges live records, keeps newer local edits and checks recording bytes.
+Choose **Sync now** to upload restored stories with the current key.
+
+Reset permanently removes the previous cloud sync history and objects. Stories
+and recordings on this device stay here and are queued for upload, including
+those synced earlier. A device with the previous key pauses until you unlock
+again or start over. If a cloud change arrives after export, download a fresh
+archive and confirm again. Removing password recovery also requires an archive.
+In a browser, check that the ZIP reached your downloads before confirming.
+The browser holds the ZIP in memory and only reports that the download started.
+
+The authenticated `GET /api/sync/key/export?language=de` streams a ZIP with
+English and German recovery instructions (`en` for English only), key metadata,
+the sync log, current object references and the original encrypted blobs and
+packs. A signed receipt at the end binds the export to the account and snapshot.
+`POST /api/sync/key/reset` checks that receipt and the previous fingerprint,
+then atomically installs the fresh fingerprint in a separate storage namespace.
+Interrupted cleanup resumes before sync can use the new key. The server never
+receives the password or the plaintext key.
+
 Update all devices before starting sync on an empty account. The server stores
 the account's key fingerprint and checks the `X-Con-Sync-Key` header on
 encrypted writes. A client without the header can continue writing only to an
 existing password-based account. On a shared device, switching accounts pauses
 sync until you confirm that the local data may be synced to the new account.
+After a reset, sync reads also require the current fingerprint. Update older
+clients if they receive `409 sync_key_conflict` while reconnecting.
 
 ### Packed encrypted synchronization
 
@@ -328,7 +365,7 @@ into one storage read and return them in bounded batches. Oversized records use
 the existing individual upload/download path. Events remain monthly blobs and
 recordings retain their resumable 1 MiB v1 chunks.
 
-No encryption format or Cassandra schema changes are required. Older clients
+Packing uses the existing encryption format and sync tables. Older clients
 receive short-lived URLs for their exact encrypted slice; these URLs require a
 canonical HTTP(S) origin in `jwt:issuer` and use a separate capability signature
 derived from the existing JWT secret. They cannot authenticate as application

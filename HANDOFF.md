@@ -1,8 +1,27 @@
 # Handoff: Relationship Manager (Coflnet/ConUi) rollout
 
-Written for the next Claude Code session. Read fully before acting. Start the session in
-`/run/media/ekwav/Data/dev/Con/ConUi-work/integration` (not in `dev/Connections`, which is a
-stale Angular clone kept only for reference).
+The current checkout is `/run/media/ekwav/Data/dev/Con/ConUi`.
+
+## Encrypted sync recovery and sign-in — 2026-12-12
+
+See [Sync keys and backups](README.md#sync-keys-and-backups) for the recovery flow.
+
+- Upgrade all API instances before enabling reset in the client. The store adds
+  `sync_keys_v1.reset_state` and `sync_write_locks` on first use. Old API instances
+  do not recognize the replacement storage namespace. The object store must
+  support listing, conditional reads and bulk deletion of sync objects.
+- The signed-in account exports its encrypted cloud ZIP before reset. If a
+  write changes the snapshot, export again. A reset that loses its response
+  resumes on the next sync. Keep the ZIP until recovery is complete. Old
+  presigned PUT URLs may still write to the retired prefix for up to 15 minutes.
+  Those uploads cannot be committed to the replacement namespace.
+- The startup language switch now preserves the PKCE callback in the current
+  browser document. Run `flutter_app/test/browser/login_locale.cjs` with Node
+  and Playwright against a local release build using `AUTH_TEST_BASE`.
+- [Sync browser verification](deployment/e2e/README.md#encrypted-sync-reset-and-recovery)
+  passed locally with the release client, development auth, ScyllaDB, MinIO
+  and packed uploads. The language switch passed both before and during the
+  token exchange with a simulated identity provider.
 
 ## QR sharing and device pairing — 2026-12-17
 

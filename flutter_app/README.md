@@ -56,8 +56,12 @@ transfer recording chunks; update all participating clients together.
 These services currently sync within one account. Release sign-in uses the shared
 Keycloak service through a separate Con realm/client and authorization-code PKCE;
 see [identity deployment](../deployment/keycloak/README.md). Local use remains
-available. Signing in preserves local stories; encrypted sync requires a separate
-password. Account or salt changes invalidate an unlocked sync key, and in-flight
+available. Signing in preserves local stories. A device key unlocks encrypted sync
+automatically, with an optional recovery password for another device. If the key
+is lost, **Forgot password? Start new sync** requires an encrypted cloud ZIP and
+typed confirmation. Restore that ZIP later using the old password or key, then
+sync the merged stories with the current key. See [Sync keys and backups](../README.md#sync-keys-and-backups).
+Account or salt changes invalidate an unlocked sync key, and in-flight
 sync checks the active identity before further requests and state updates.
 
 The realm and OpenBao wiring are prepared locally, not deployed. Persistent Con
