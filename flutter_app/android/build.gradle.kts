@@ -19,6 +19,14 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// CameraX 1.5.3 lists this as runtime-only, but javac 27 also needs it
+// when resolving type annotations on SurfaceRequest.
+project(":camera_android_camerax") {
+    plugins.withId("com.android.library") {
+        dependencies.add("compileOnly", "androidx.concurrent:concurrent-futures:1.1.0")
+    }
+}
+
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
