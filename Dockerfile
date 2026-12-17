@@ -103,6 +103,8 @@ COPY --from=flutter-test /web/pubspec.yaml /flutter-test.ok
 # Use package-managed Noble until the chiseled .NET 10 base includes the
 # patched libc6. Keep the same non-root UID and globalization settings.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS final
+# CI passes the commit SHA. Refresh runtime packages for each release.
+ARG APP_VERSION
 RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update --error-on=any \
     && apt-get upgrade -y \
