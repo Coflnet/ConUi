@@ -13,5 +13,5 @@ OidcWebFlow _flow() => OidcWebFlow(
     );
 Future<String?> beginOidcLogin(
         OidcConfig config, String locale, http.Client client) =>
-    _flow().login(config, locale);
+    _flow().login(config, locale, client);
 Future<String?> completeOidcLogin(http.Client client) => _flow().finish(client);

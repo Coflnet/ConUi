@@ -153,7 +153,8 @@ class AuthService extends ChangeNotifier {
         final accessToken = await _beginSignIn(
             OidcConfig(config.issuer, config.clientId,
                 createAccount: createAccount,
-                identityProvider: identityProvider),
+                identityProvider: identityProvider,
+                zitadelScope: config.zitadelScope),
             locale,
             _http);
         if (accessToken == null) return false; // Browser is redirecting.

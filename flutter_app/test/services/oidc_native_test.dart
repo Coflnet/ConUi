@@ -90,4 +90,59 @@ void main() {
       expect(exchange['redirectUrl'], 'com.coflnet.con:/oauthredirect');
     });
   }
+
+  group('ZITADEL', () {
+    const issuer = 'https://auth.coflnet.com';
+    const config = OidcConfig(issuer, 'native',
+        identityProvider: 'google', zitadelScope: 'openid profile org');
+    Future<http.Response> discovery(String tokenEndpoint) async =>
+        http.Response(
+            '{"issuer":"$issuer",'
+            '"authorization_endpoint":"$issuer/oauth/v2/authorize",'
+            '"token_endpoint":"$tokenEndpoint"}',
+            200);
+
+    test('the SDK gets checked endpoints and scopes but no Keycloak hint',
+        () async {
+      final client =
+          MockClient((_) => discovery('$issuer/oauth/v2/token'));
+      expect(
+          await authCompletion(() => beginOidcLogin(config, 'de', client)),
+          'access');
+      for (final call in calls) {
+        final request = call.arguments as Map;
+        expect(request['clientId'], 'native');
+        expect(request['discoveryUrl'], isNull);
+        expect(request['scopes'], ['openid', 'profile', 'org']);
+        expect(request['redirectUrl'], 'com.coflnet.con:/oauthredirect');
+        expect(request['serviceConfiguration'], {
+          'authorizationEndpoint': '$issuer/oauth/v2/authorize',
+          'tokenEndpoint': '$issuer/oauth/v2/token',
+          'endSessionEndpoint': null,
+        });
+      }
+      expect((calls.first.arguments as Map)['additionalParameters'],
+          {'ui_locales': 'de'});
+    });
+
+    test('a foreign endpoint never opens the browser', () async {
+      final client = MockClient((_) => discovery('https://evil.example/token'));
+      await expectLater(
+          authCompletion(() => beginOidcLogin(config, 'de', client)),
+          throwsFormatException);
+      expect(calls, isEmpty);
+    });
+
+    test('discovery does not start the deadline before the human wait',
+        () async {
+      final client = MockClient((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return discovery('$issuer/oauth/v2/token');
+      });
+      await authCompletion(() async {
+        await beginOidcLogin(config, 'de', client);
+        expect(authRemaining(), greaterThan(const Duration(milliseconds: 7800)));
+      });
+    });
+  });
 }

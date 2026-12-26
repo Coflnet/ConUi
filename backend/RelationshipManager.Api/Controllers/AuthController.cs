@@ -39,12 +39,8 @@ public class AuthController : ControllerBase
     }
 
     [HttpGet("config")]
-    public object GetSignInConfiguration() => new
-    {
-        enabled = _oidcSettings.Enabled,
-        issuer = _oidcSettings.Issuer,
-        clientId = _oidcSettings.ClientId
-    };
+    public SignInConfiguration GetSignInConfiguration() => new(_oidcSettings.Enabled, _oidcSettings.Issuer,
+        _oidcSettings.ClientId, _oidcSettings.NativeClientId, _oidcSettings.Scope);
 
     [HttpPost("oidc")]
     public async Task<ActionResult<TokenContainer>> LoginWithOidc([FromBody] OidcLoginRequest request, CancellationToken cancellationToken)
@@ -61,7 +57,7 @@ public class AuthController : ControllerBase
         {
             return Unauthorized(new ApiError("invalid_token", "The provided access token could not be verified."));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning("OIDC verification unavailable ({ExceptionType})", ex.GetType().Name);
             return StatusCode(StatusCodes.Status503ServiceUnavailable,

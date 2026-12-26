@@ -7,16 +7,23 @@ Future<String?> beginOidcLogin(
     OidcConfig config, String locale, http.Client client) async {
   const appAuth = FlutterAppAuth();
   const redirect = 'com.coflnet.con:/oauthredirect';
+  // Own deadline: the shared one must not start before the human wait.
+  final service =
+      await authCompletion(() => _zitadelService(config, client));
+  final discoveryUrl = service == null
+      ? '${config.issuer}/.well-known/openid-configuration'
+      : null;
+  final scopes = config.scope.split(' ');
   final authorization = await appAuth.authorize(AuthorizationRequest(
     config.clientId,
     redirect,
-    discoveryUrl: '${config.issuer}/.well-known/openid-configuration',
+    discoveryUrl: discoveryUrl,
+    serviceConfiguration: service,
     allowInsecureConnections: config.allowInsecureConnections,
-    scopes: ['openid', 'profile', 'email'],
+    scopes: scopes,
     additionalParameters: {
       'ui_locales': locale,
-      if (config.identityProvider != null)
-        'kc_idp_hint': config.identityProvider!,
+      'kc_idp_hint': ?config.keycloakProviderHint,
     },
     promptValues: config.createAccount && (config.identityProvider ?? '').isEmpty
         ? ['create']
@@ -32,15 +39,26 @@ Future<String?> beginOidcLogin(
       .token(TokenRequest(
         config.clientId,
         redirect,
-        discoveryUrl: '${config.issuer}/.well-known/openid-configuration',
+        discoveryUrl: discoveryUrl,
+        serviceConfiguration: service,
         allowInsecureConnections: config.allowInsecureConnections,
         authorizationCode: authorization.authorizationCode,
         codeVerifier: authorization.codeVerifier,
         nonce: authorization.nonce,
-        scopes: ['openid', 'profile', 'email'],
+        scopes: scopes,
       ))
       .timeout(remaining, onTimeout: () => throw OidcUnavailable());
   return result.accessToken;
+}
+
+/// Checked ZITADEL endpoints; null leaves Keycloak discovery to the SDK.
+Future<AuthorizationServiceConfiguration?> _zitadelService(
+    OidcConfig config, http.Client client) async {
+  if (!config.isZitadel) return null;
+  final endpoints = await OidcEndpoints.resolve(config, client);
+  return AuthorizationServiceConfiguration(
+      authorizationEndpoint: endpoints.authorization.toString(),
+      tokenEndpoint: endpoints.token.toString());
 }
 
 Future<String?> completeOidcLogin(http.Client client) async => null;
