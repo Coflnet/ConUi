@@ -238,6 +238,26 @@ Error responses (all `{ "slug": "...", "message": "..." }`): `503 transcription_
   * `lib/services/` - Sub-services managing DB, Sync, Encryption, and HTTP routing.
 * `docker-compose.yml` - Defines the orchestration of ScyllaDB, MinIO, and the API.
 
+### Sign-in through ZITADEL
+
+Setting `Oidc:Issuer` to `https://auth.coflnet.com` selects ZITADEL; every other
+issuer keeps the Keycloak behaviour. ZITADEL also requires, or startup fails:
+
+| Setting | Value |
+| --- | --- |
+| `Oidc:ClientId` | browser client, redirect `https://con.coflnet.com/` |
+| `Oidc:NativeClientId` | mobile client, redirect `com.coflnet.con:/oauthredirect` |
+| `Oidc:Audience` | numeric project ID |
+| `Oidc:OrganizationId` | numeric organization ID |
+
+Remove `Oidc:IssuerMigrationStartedAt` at the same time. Both clients must issue
+JWT access tokens. The API reads name and verified email from UserInfo. ZITADEL
+logins create new users; Keycloak accounts stay stored but are never linked.
+App versions without ZITADEL support cannot sign in after the switch.
+A rollback to Keycloak must restore `Oidc:IssuerMigrationStartedAt` and
+`Oidc:MaxAccessTokenLifetimeSeconds` with their original values. Otherwise
+existing users get new, empty accounts.
+
 ### Explicit shared-issuer cutover
 
 The existing authority remains configured until reviewed activation. Changing

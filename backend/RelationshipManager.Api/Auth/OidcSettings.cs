@@ -8,6 +8,14 @@ public sealed class OidcSettings
     public string? Audience { get; }
     public const string OldIssuer = "https://app.rfind.de/auth/realms/con";
     public const string NewIssuer = "https://auth.coflnet.com/auth/realms/con";
+    public const string ZitadelIssuer = "https://auth.coflnet.com";
+    /// <summary>ZITADEL only: the mobile client. <see cref="ClientId"/> is the browser client.</summary>
+    public string? NativeClientId { get; }
+    public string? OrganizationId { get; }
+    /// <summary>ZITADEL only: the scopes clients must request to get a token this API accepts.</summary>
+    public string? Scope { get; }
+    public bool IsZitadel => Issuer == ZitadelIssuer;
+    public bool AcceptsClient(string clientId) => clientId == ClientId || NativeClientId != null && clientId == NativeClientId;
     public string? AccountNamespaceIssuer { get; }
     private readonly DateTimeOffset? _migrationStart, _migrationDeadline;
     public bool AcceptsIssuer(string issuer) => issuer == Issuer || issuer == OldIssuer && _migrationStart != null
@@ -20,6 +28,8 @@ public sealed class OidcSettings
         Issuer = config["Oidc:Issuer"];
         ClientId = config["Oidc:ClientId"];
         Audience = config["Oidc:Audience"];
+        NativeClientId = Optional(config["Oidc:NativeClientId"]);
+        OrganizationId = Optional(config["Oidc:OrganizationId"]);
         AccountNamespaceIssuer = Issuer;
         var migration = config["Oidc:IssuerMigrationStartedAt"];
         if (!string.IsNullOrEmpty(migration))
@@ -33,11 +43,21 @@ public sealed class OidcSettings
             // This stable ownership namespace remains after old JWT acceptance ends.
             AccountNamespaceIssuer = OldIssuer;
         }
-        if (string.IsNullOrWhiteSpace(Issuer) && string.IsNullOrWhiteSpace(ClientId) && string.IsNullOrWhiteSpace(Audience))
+        if (IsZitadel)
         {
-            Issuer = ClientId = Audience = null;
+            if (!IsClientId(ClientId) || !IsClientId(NativeClientId) || !IsNumericId(Audience) || !IsNumericId(OrganizationId))
+                throw new InvalidOperationException("ZITADEL requires Oidc:ClientId (browser), Oidc:NativeClientId (mobile), "
+                    + "and numeric Oidc:Audience (project ID) and Oidc:OrganizationId.");
+            Scope = $"openid profile email urn:zitadel:iam:org:id:{OrganizationId} urn:zitadel:iam:org:project:id:{Audience}:aud";
             return;
         }
+        if (string.IsNullOrWhiteSpace(Issuer) && string.IsNullOrWhiteSpace(ClientId) && string.IsNullOrWhiteSpace(Audience))
+        {
+            Issuer = ClientId = Audience = NativeClientId = OrganizationId = null;
+            return;
+        }
+        if (NativeClientId != null || OrganizationId != null)
+            throw new InvalidOperationException($"Oidc:NativeClientId and Oidc:OrganizationId require Oidc:Issuer {ZitadelIssuer}.");
         if (string.IsNullOrWhiteSpace(ClientId) || string.IsNullOrWhiteSpace(Audience)
             || !Uri.TryCreate(Issuer, UriKind.Absolute, out var uri)
             || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query)
@@ -50,4 +70,8 @@ public sealed class OidcSettings
         if (RequireHttps && uri.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("OIDC requires HTTPS; HTTP loopback is allowed only explicitly in Development.");
     }
+
+    private static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    private static bool IsClientId(string? value) => !string.IsNullOrEmpty(value) && !value.Any(char.IsWhiteSpace);
+    private static bool IsNumericId(string? value) => !string.IsNullOrEmpty(value) && value.All(char.IsAsciiDigit);
 }

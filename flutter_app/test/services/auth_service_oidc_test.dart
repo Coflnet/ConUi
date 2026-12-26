@@ -15,16 +15,20 @@ String _token(String userId) =>
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   http.Client backend(
-          {bool rejectMe = false, bool enabled = true, String? meBody}) =>
+          {bool rejectMe = false,
+          bool enabled = true,
+          String? meBody,
+          Map<String, Object>? config}) =>
       MockClient((request) async {
         switch (request.url.path) {
           case '/api/auth/config':
             return http.Response(
-                jsonEncode({
-                  'enabled': enabled,
-                  'issuer': 'https://app.rfind.de/auth/realms/con',
-                  'clientId': 'con-app'
-                }),
+                jsonEncode(config ??
+                    {
+                      'enabled': enabled,
+                      'issuer': 'https://app.rfind.de/auth/realms/con',
+                      'clientId': 'con-app'
+                    }),
                 200);
           case '/api/auth/oidc':
             expect(jsonDecode(request.body)['accessToken'], 'access');
@@ -98,6 +102,24 @@ void main() {
       expect(auth.isAuthenticated, isTrue);
     });
   }
+
+  test('ZITADEL sign-in passes the native client and served scope on', () async {
+    final auth = AuthService(
+        httpClient: backend(config: {
+          'enabled': true,
+          'issuer': 'https://auth.coflnet.com',
+          'clientId': 'browser',
+          'nativeClientId': 'native',
+          'scope': 'openid org'
+        }),
+        beginSignIn: (config, _, __) async {
+          expect(config.issuer, 'https://auth.coflnet.com');
+          expect(config.clientId, 'native');
+          expect(config.scope, 'openid org');
+          return 'access';
+        });
+    expect(await auth.signIn(), isTrue);
+  });
 
   test('web callback completes during initialize even in remembered local mode',
       () async {

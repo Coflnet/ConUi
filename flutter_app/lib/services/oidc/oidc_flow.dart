@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'auth_transport.dart';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 const allowInsecureLocalOidc =
@@ -12,14 +13,26 @@ class OidcConfig {
   final String clientId;
   final bool createAccount;
   final String? identityProvider;
+
+  /// Sent by the server only for ZITADEL; null means Keycloak.
+  final String? zitadelScope;
   const OidcConfig(this.issuer, this.clientId,
-      {this.createAccount = false, this.identityProvider});
+      {this.createAccount = false, this.identityProvider, this.zitadelScope});
+  bool get isZitadel => zitadelScope != null;
+  String get scope => zitadelScope ?? 'openid profile email';
+
+  /// Keycloak's identity provider hint; ZITADEL shows its own choice.
+  String? get keycloakProviderHint => isZitadel ? null : identityProvider;
   bool get allowInsecureConnections =>
       allowInsecureLocalOidc &&
       Uri.parse(issuer).scheme == 'http' &&
       ['127.0.0.1', 'localhost', '::1'].contains(Uri.parse(issuer).host);
 
-  factory OidcConfig.fromJson(Map<String, dynamic> json) {
+  factory OidcConfig.fromJson(Map<String, dynamic> json,
+      {bool isWeb = kIsWeb}) {
+    final scope = json['scope'];
+    final clientId =
+        json[scope == null || isWeb ? 'clientId' : 'nativeClientId'];
     final issuer = Uri.parse(json['issuer'] as String);
     if (json['enabled'] != true ||
         !(issuer.scheme == 'https' ||
@@ -31,10 +44,63 @@ class OidcConfig {
         issuer.hasQuery ||
         issuer.hasFragment ||
         issuer.toString().endsWith('/') ||
-        json['clientId'] != 'con-app') {
+        !_validClient(clientId, scope)) {
       throw const FormatException('Sign-in configuration unavailable');
     }
-    return OidcConfig(issuer.toString(), json['clientId']);
+    return OidcConfig(issuer.toString(), clientId as String,
+        zitadelScope: scope as String?);
+  }
+
+  static bool _validClient(Object? clientId, Object? scope) {
+    if (scope == null) return clientId == 'con-app';
+    return scope is String &&
+        scope.split(' ').contains('openid') &&
+        clientId is String &&
+        clientId.isNotEmpty;
+  }
+}
+
+class OidcEndpoints {
+  final Uri authorization;
+  final Uri token;
+  const OidcEndpoints(this.authorization, this.token);
+
+  static Future<OidcEndpoints> resolve(
+      OidcConfig config, http.Client client) async {
+    if (config.isZitadel) return _discover(config.issuer, client);
+    final base = '${config.issuer}/protocol/openid-connect';
+    return OidcEndpoints(Uri.parse('$base/auth'), Uri.parse('$base/token'));
+  }
+
+  static Future<OidcEndpoints> _discover(
+      String issuer, http.Client client) async {
+    final response = await authRequest(
+        Uri.parse('$issuer/.well-known/openid-configuration'),
+        client: client);
+    if (response.statusCode != 200) {
+      throw const FormatException('Sign-in discovery failed');
+    }
+    final document = jsonDecode(response.body) as Map<String, dynamic>;
+    if (document['issuer'] != issuer) {
+      throw const FormatException('Sign-in issuer mismatch');
+    }
+    return OidcEndpoints(
+        _onIssuerOrigin(document['authorization_endpoint'], issuer),
+        _onIssuerOrigin(document['token_endpoint'], issuer));
+  }
+
+  static Uri _onIssuerOrigin(Object? value, String issuer) {
+    final endpoint = value is String ? Uri.tryParse(value) : null;
+    final expected = Uri.parse(issuer);
+    if (endpoint == null ||
+        endpoint.scheme != expected.scheme ||
+        endpoint.host != expected.host ||
+        endpoint.port != expected.port ||
+        endpoint.userInfo.isNotEmpty ||
+        endpoint.hasFragment) {
+      throw const FormatException('Sign-in endpoint outside the issuer');
+    }
+    return endpoint;
   }
 }
 
@@ -62,26 +128,27 @@ class OidcWebFlow {
       base64UrlEncode(List.generate(32, (_) => Random.secure().nextInt(256)))
           .replaceAll('=', '');
 
-  Future<String?> login(OidcConfig config, String locale) async {
+  Future<String?> login(
+      OidcConfig config, String locale, http.Client client) async {
+    final endpoints = await OidcEndpoints.resolve(config, client);
     final verifier = _random(), state = _random();
     final redirect = '${Uri.parse(currentUrl()).origin}/';
     writeSession(jsonEncode({
       'issuer': config.issuer,
       'clientId': config.clientId,
+      if (config.isZitadel) 'scope': config.scope,
       'verifier': verifier,
       'state': state,
       'redirect': redirect,
       'created': now().millisecondsSinceEpoch
     }));
-    navigate(Uri.parse('${config.issuer}/protocol/openid-connect/auth')
-        .replace(queryParameters: {
+    navigate(endpoints.authorization.replace(queryParameters: {
       'client_id': config.clientId,
       'redirect_uri': redirect,
       'response_type': 'code',
-      'scope': 'openid profile email',
+      'scope': config.scope,
       'ui_locales': locale,
-      if (config.identityProvider != null)
-        'kc_idp_hint': config.identityProvider!,
+      'kc_idp_hint': ?config.keycloakProviderHint,
       if (config.createAccount && (config.identityProvider ?? '').isEmpty)
         'prompt': 'create',
       'state': state,
@@ -129,9 +196,9 @@ class OidcWebFlow {
     if (callback.queryParameters.containsKey('error')) {
       throw const FormatException('Sign-in denied');
     }
-    final config = OidcConfig.fromJson({...session, 'enabled': true});
-    final response = await authRequest(
-        Uri.parse('${config.issuer}/protocol/openid-connect/token'),
+    final config = OidcConfig.fromJson({...session, 'enabled': true}, isWeb: true);
+    final endpoints = await OidcEndpoints.resolve(config, client);
+    final response = await authRequest(endpoints.token,
         body: {
           'client_id': config.clientId,
           'redirect_uri': session['redirect'],
