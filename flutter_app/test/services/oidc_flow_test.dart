@@ -293,6 +293,12 @@ void main() {
       expect(await flow.finish(idp), 'zitadel-token');
       expect(sent.last.url.toString(), '$zitadel/oauth/v2/token');
       expect(sent.last.bodyFields['client_id'], 'browser');
+      expect(authorize.queryParameters['code_challenge_method'], 'S256');
+      final verifier = sent.last.bodyFields['code_verifier']!;
+      expect(
+          authorize.queryParameters['code_challenge'],
+          base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes)
+              .replaceAll('=', ''));
     });
 
     for (final change in {

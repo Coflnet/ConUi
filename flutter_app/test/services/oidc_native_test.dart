@@ -123,6 +123,10 @@ void main() {
       }
       expect((calls.first.arguments as Map)['additionalParameters'],
           {'ui_locales': 'de'});
+      final exchange = calls.last.arguments as Map;
+      expect(exchange['authorizationCode'], 'one-use');
+      expect(exchange['codeVerifier'], 'pkce');
+      expect(exchange['nonce'], 'nonce');
     });
 
     test('a foreign endpoint never opens the browser', () async {

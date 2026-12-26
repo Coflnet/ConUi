@@ -4,7 +4,9 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using RelationshipManager.Api.Auth;
@@ -15,6 +17,7 @@ namespace RelationshipManager.Api.Tests;
 public class ZitadelLoginTests
 {
     private const string Issuer = OidcSettings.ZitadelIssuer;
+    private const string ForeignOrigin = "https://auth.coflnet.com.example.test";
     private const string Organization = "101";
     private const string Project = "102";
     private const string BrowserClient = "103";
@@ -29,20 +32,34 @@ public class ZitadelLoginTests
             $$"""{"sub":"{{Subject}}","name":"Anna","email":"anna@example.test","email_verified":true}""";
         public HttpStatusCode ProfileStatus { get; set; } = HttpStatusCode.OK;
         public bool ProfileTimesOut { get; set; }
+        public string? RedirectedPath { get; set; }
+        public List<string> Requests { get; } = [];
         public string? ProfileToken { get; private set; }
         public int ProfileRequests { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var url = request.RequestUri!.AbsoluteUri;
+            Requests.Add(url);
+            if (request.RequestUri.AbsolutePath == RedirectedPath) return Redirect();
             if (url == Issuer + "/.well-known/openid-configuration")
-                return Json(JsonSerializer.Serialize(new { issuer = Issuer, jwks_uri = JwksUri }));
+                return Json(JsonSerializer.Serialize(new
+                {
+                    issuer = Issuer, jwks_uri = JwksUri, userinfo_endpoint = ForeignOrigin + "/userinfo"
+                }));
             if (url == JwksUri) return Json(JsonSerializer.Serialize(new { keys = new[] { PublicKey() } }));
             if (url != Issuer + "/oidc/v1/userinfo") throw new InvalidOperationException("Unexpected request URL.");
             ProfileRequests++;
             ProfileToken = request.Headers.Authorization?.Parameter;
             if (ProfileTimesOut) throw new TaskCanceledException("timeout");
             return Json(Profile, ProfileStatus);
+        }
+
+        private static Task<HttpResponseMessage> Redirect()
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Redirect);
+            response.Headers.Location = new Uri(ForeignOrigin + "/redirected");
+            return Task.FromResult(response);
         }
 
         private object PublicKey()
@@ -72,7 +89,7 @@ public class ZitadelLoginTests
         return factory;
     }
 
-    private static string MintToken(RSA rsa, string? changedClaim = null, object? value = null, int expiresInMinutes = 5)
+    private static string MintToken(RSA rsa, string? changedClaim = null, object? value = null, int expiresInMinutes = 5, int notBeforeInSeconds = -1200)
     {
         var claims = new Dictionary<string, object>
         {
@@ -84,7 +101,7 @@ public class ZitadelLoginTests
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Claims = claims,
-            NotBefore = DateTime.UtcNow.AddMinutes(-20),
+            NotBefore = DateTime.UtcNow.AddSeconds(notBeforeInSeconds),
             Expires = DateTime.UtcNow.AddMinutes(expiresInMinutes),
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(rsa) { KeyId = "test-key" }, SecurityAlgorithms.RsaSha256)
         });
@@ -164,6 +181,23 @@ public class ZitadelLoginTests
         await AssertRejected(rsa, new ZitadelHandler(rsa), token, 0);
     }
 
+    [Test]
+    public async Task NotBefore_WithinTheClockTolerance_IsAccepted()
+    {
+        using var rsa = RSA.Create(2048);
+        await using var factory = CreateFactory(new ZitadelHandler(rsa));
+        using var client = await factory.StartAsync();
+        var response = await Login(client, MintToken(rsa, notBeforeInSeconds: 30));
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+    }
+
+    [Test]
+    public async Task NotBefore_BeyondTheClockTolerance_IsRejected()
+    {
+        using var rsa = RSA.Create(2048);
+        await AssertRejected(rsa, new ZitadelHandler(rsa), MintToken(rsa, notBeforeInSeconds: 120), 0);
+    }
+
     [TestCase("""{"sub":"someone-else","email":"anna@example.test","email_verified":true}""", HttpStatusCode.OK)]
     [TestCase("""{"email":"anna@example.test","email_verified":true}""", HttpStatusCode.OK)]
     [TestCase("[]", HttpStatusCode.OK)]
@@ -207,7 +241,7 @@ public class ZitadelLoginTests
     {
         using var rsa = RSA.Create(2048);
         var handler = new ZitadelHandler(rsa) { ProfileTimesOut = problem == "userinfo-timeout" };
-        if (problem == "foreign-keys") handler.JwksUri = "https://auth.coflnet.com.example.test/keys";
+        if (problem == "foreign-keys") handler.JwksUri = ForeignOrigin + "/keys";
         if (problem == "userinfo-error") handler.ProfileStatus = HttpStatusCode.BadGateway;
         await using var factory = CreateFactory(handler);
         using var client = await factory.StartAsync();
@@ -216,6 +250,83 @@ public class ZitadelLoginTests
         Assert.That(await factory.UserStore.GetByAuthProviderIdAsync(Provider(Issuer)), Is.Null);
     }
 
+    [TestCase(ForeignOrigin + "/keys")]
+    [TestCase("http://auth.coflnet.com/oauth/v2/keys")]
+    [TestCase("https://auth.coflnet.com:8443/oauth/v2/keys")]
+    public async Task ForeignKeys_AreNeverRequested(string jwksUri)
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new ZitadelHandler(rsa) { JwksUri = jwksUri };
+        await AssertUnavailable(handler, MintToken(rsa));
+        Assert.That(handler.Requests, Is.Not.Empty.And.All.EqualTo(Issuer + "/.well-known/openid-configuration"));
+    }
+
+    [Test]
+    public async Task ForeignUserInfoEndpoint_IsNeverRequested()
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new ZitadelHandler(rsa);
+        await using var factory = CreateFactory(handler);
+        using var client = await factory.StartAsync();
+        Assert.That((await Login(client, MintToken(rsa))).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(handler.ProfileRequests, Is.EqualTo(1));
+        Assert.That(handler.Requests, Has.All.StartsWith(Issuer + "/"));
+    }
+
+    [TestCase("/.well-known/openid-configuration")]
+    [TestCase("/oauth/v2/keys")]
+    [TestCase("/oidc/v1/userinfo")]
+    public async Task Redirects_AreRefused(string path)
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new ZitadelHandler(rsa) { RedirectedPath = path };
+        await AssertUnavailable(handler, MintToken(rsa));
+        Assert.That(handler.Requests, Has.Member(Issuer + path).And.All.StartsWith(Issuer + "/"));
+    }
+
+    private static async Task AssertUnavailable(ZitadelHandler handler, string token)
+    {
+        await using var factory = CreateFactory(handler);
+        using var client = await factory.StartAsync();
+        Assert.That((await Login(client, token)).StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [TestCase(Issuer, false)]
+    [TestCase(OidcSettings.NewIssuer, true)]
+    public async Task OnlyZitadel_StopsTheRealHttpHandlerFromFollowingRedirects(string issuer, bool follows)
+    {
+        var config = StartupSettings();
+        config["Oidc:Issuer"] = issuer;
+        if (follows) config["Oidc:NativeClientId"] = config["Oidc:OrganizationId"] = null;
+        await using var app = Build(config);
+        var handler = app.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler("oidc");
+        while (handler is DelegatingHandler outer) handler = outer.InnerHandler!;
+        Assert.That(((SocketsHttpHandler)handler).AllowAutoRedirect, Is.EqualTo(follows));
+    }
+
+    [TestCase(null)]
+    [TestCase(" ")]
+    public async Task BlankedSignIn_StartsDisabled_DespiteLeftoverZitadelIds(string? blank)
+    {
+        var config = StartupSettings();
+        config["Oidc:Issuer"] = config["Oidc:ClientId"] = config["Oidc:Audience"] = blank;
+        await using var app = Build(config);
+        var settings = app.Services.GetRequiredService<OidcSettings>();
+        Assert.That(settings.Enabled, Is.False);
+        Assert.That(settings.NativeClientId, Is.Null);
+        Assert.That(settings.OrganizationId, Is.Null);
+    }
+
+    private static Dictionary<string, string?> StartupSettings() => new(Settings())
+    {
+        ["jwt:issuer"] = "test-api",
+        ["jwt:secret"] = "test-only-secret-that-is-at-least-32-characters"
+    };
+
+    private static WebApplication Build(Dictionary<string, string?> config) => RelationshipManagerApp.Build([], builder =>
+        builder.Configuration.AddInMemoryCollection(config), environmentName: "Production");
+
+    [TestCase("Oidc:Issuer", null)]
     [TestCase("Oidc:ClientId", null)]
     [TestCase("Oidc:NativeClientId", null)]
     [TestCase("Oidc:Audience", " ")]
@@ -227,13 +338,10 @@ public class ZitadelLoginTests
     [TestCase("Oidc:IssuerMigrationStartedAt", "2026-10-06T22:02:53Z")]
     public void InvalidConfiguration_RefusesStartup(string key, string? value)
     {
-        var config = Settings();
-        config["jwt:issuer"] = "test-api";
-        config["jwt:secret"] = "test-only-secret-that-is-at-least-32-characters";
+        var config = StartupSettings();
         config["Oidc:MaxAccessTokenLifetimeSeconds"] = "300";
         config[key] = value;
-        var error = Assert.Throws<InvalidOperationException>(() => RelationshipManagerApp.Build([], builder =>
-            builder.Configuration.AddInMemoryCollection(config), environmentName: "Production"));
+        var error = Assert.Throws<InvalidOperationException>(() => Build(config));
         Assert.That(error!.Message, Does.Contain("Oidc:").Or.Contain("Issuer migration"));
     }
 }

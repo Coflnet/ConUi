@@ -51,13 +51,13 @@ public sealed class OidcSettings
             Scope = $"openid profile email urn:zitadel:iam:org:id:{OrganizationId} urn:zitadel:iam:org:project:id:{Audience}:aud";
             return;
         }
-        if (NativeClientId != null || OrganizationId != null)
-            throw new InvalidOperationException($"Oidc:NativeClientId and Oidc:OrganizationId require Oidc:Issuer {ZitadelIssuer}.");
         if (string.IsNullOrWhiteSpace(Issuer) && string.IsNullOrWhiteSpace(ClientId) && string.IsNullOrWhiteSpace(Audience))
         {
-            Issuer = ClientId = Audience = null;
+            Issuer = ClientId = Audience = NativeClientId = OrganizationId = null;
             return;
         }
+        if (NativeClientId != null || OrganizationId != null)
+            throw new InvalidOperationException($"Oidc:NativeClientId and Oidc:OrganizationId require Oidc:Issuer {ZitadelIssuer}.");
         if (string.IsNullOrWhiteSpace(ClientId) || string.IsNullOrWhiteSpace(Audience)
             || !Uri.TryCreate(Issuer, UriKind.Absolute, out var uri)
             || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query)

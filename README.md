@@ -254,6 +254,9 @@ Remove `Oidc:IssuerMigrationStartedAt` at the same time. Both clients must issue
 JWT access tokens. The API reads name and verified email from UserInfo. ZITADEL
 logins create new users; Keycloak accounts stay stored but are never linked.
 App versions without ZITADEL support cannot sign in after the switch.
+A rollback to Keycloak must restore `Oidc:IssuerMigrationStartedAt` and
+`Oidc:MaxAccessTokenLifetimeSeconds` with their original values. Otherwise
+existing users get new, empty accounts.
 
 ### Explicit shared-issuer cutover
 
