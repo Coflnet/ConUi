@@ -129,6 +129,26 @@ void main() {
       expect(exchange['nonce'], 'nonce');
     });
 
+    for (final provider in ['google', '']) {
+      test('only Google adds the provider scope to authorize: "$provider"',
+          () async {
+        final client = MockClient((_) => discovery('$issuer/oauth/v2/token'));
+        await authCompletion(() => beginOidcLogin(
+            OidcConfig(issuer, 'native',
+                identityProvider: provider,
+                zitadelScope: 'openid org',
+                googleProviderId: '105'),
+            'de',
+            client));
+        expect((calls.first.arguments as Map)['scopes'], [
+          'openid',
+          'org',
+          if (provider == 'google') 'urn:zitadel:iam:org:idp:id:105',
+        ]);
+        expect((calls.last.arguments as Map)['scopes'], ['openid', 'org']);
+      });
+    }
+
     test('a foreign endpoint never opens the browser', () async {
       final client = MockClient((_) => discovery('https://evil.example/token'));
       await expectLater(

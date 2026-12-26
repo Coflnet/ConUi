@@ -279,6 +279,54 @@ void main() {
       }
     });
 
+    test('Google adds the provider scope to authorize and the callback works',
+        () async {
+      final google = OidcConfig.fromJson(
+          {...served, 'googleProviderId': '105'},
+          isWeb: true);
+      await flow.login(
+          OidcConfig(google.issuer, google.clientId,
+              identityProvider: 'google',
+              zitadelScope: google.zitadelScope,
+              googleProviderId: google.googleProviderId),
+          'de',
+          idp);
+      final authorize = Uri.parse(navigated!);
+      expect(authorize.queryParameters['scope'],
+          '$scope urn:zitadel:iam:org:idp:id:105');
+      url = 'https://con.coflnet.com/?code=one-use'
+          '&state=${authorize.queryParameters['state']}';
+      expect(await flow.finish(idp), 'zitadel-token');
+    });
+
+    for (final provider in [null, '', 'another-provider']) {
+      test('provider "$provider" keeps the served scope', () async {
+        await flow.login(
+            OidcConfig(zitadel, 'browser',
+                zitadelScope: scope,
+                identityProvider: provider,
+                googleProviderId: '105'),
+            'de',
+            idp);
+        expect(Uri.parse(navigated!).queryParameters['scope'], scope);
+      });
+    }
+
+    test('Keycloak never gets the provider scope', () {
+      const keycloak = OidcConfig(issuer, 'con-app',
+          identityProvider: 'google', googleProviderId: '105');
+      expect(keycloak.authorizationScope, 'openid profile email');
+    });
+
+    test('a provider ID other than digits is refused', () {
+      for (final id in ['', 'google', '105 offline_access', 105]) {
+        expect(
+            () => OidcConfig.fromJson({...served, 'googleProviderId': id},
+                isWeb: true),
+            throwsFormatException);
+      }
+    });
+
     test('login and exchange use the discovered endpoints and served scope',
         () async {
       await flow.login(config, 'de', idp);
