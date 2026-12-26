@@ -154,7 +154,8 @@ class AuthService extends ChangeNotifier {
             OidcConfig(config.issuer, config.clientId,
                 createAccount: createAccount,
                 identityProvider: identityProvider,
-                zitadelScope: config.zitadelScope),
+                zitadelScope: config.zitadelScope,
+                googleProviderId: config.googleProviderId),
             locale,
             _http);
         if (accessToken == null) return false; // Browser is redirecting.

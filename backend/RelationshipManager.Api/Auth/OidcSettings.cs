@@ -12,6 +12,8 @@ public sealed class OidcSettings
     /// <summary>ZITADEL only: the mobile client. <see cref="ClientId"/> is the browser client.</summary>
     public string? NativeClientId { get; }
     public string? OrganizationId { get; }
+    /// <summary>ZITADEL only, optional: lets clients skip the login page for Google.</summary>
+    public string? GoogleProviderId { get; }
     /// <summary>ZITADEL only: the scopes clients must request to get a token this API accepts.</summary>
     public string? Scope { get; }
     public bool IsZitadel => Issuer == ZitadelIssuer;
@@ -30,6 +32,7 @@ public sealed class OidcSettings
         Audience = config["Oidc:Audience"];
         NativeClientId = Optional(config["Oidc:NativeClientId"]);
         OrganizationId = Optional(config["Oidc:OrganizationId"]);
+        GoogleProviderId = Optional(config["Oidc:GoogleProviderId"]);
         AccountNamespaceIssuer = Issuer;
         var migration = config["Oidc:IssuerMigrationStartedAt"];
         if (!string.IsNullOrEmpty(migration))
@@ -48,16 +51,19 @@ public sealed class OidcSettings
             if (!IsClientId(ClientId) || !IsClientId(NativeClientId) || !IsNumericId(Audience) || !IsNumericId(OrganizationId))
                 throw new InvalidOperationException("ZITADEL requires Oidc:ClientId (browser), Oidc:NativeClientId (mobile), "
                     + "and numeric Oidc:Audience (project ID) and Oidc:OrganizationId.");
+            if (GoogleProviderId != null && !IsNumericId(GoogleProviderId))
+                throw new InvalidOperationException("Oidc:GoogleProviderId must be a numeric ID.");
             Scope = $"openid profile email urn:zitadel:iam:org:id:{OrganizationId} urn:zitadel:iam:org:project:id:{Audience}:aud";
             return;
         }
         if (string.IsNullOrWhiteSpace(Issuer) && string.IsNullOrWhiteSpace(ClientId) && string.IsNullOrWhiteSpace(Audience))
         {
-            Issuer = ClientId = Audience = NativeClientId = OrganizationId = null;
+            Issuer = ClientId = Audience = NativeClientId = OrganizationId = GoogleProviderId = null;
             return;
         }
-        if (NativeClientId != null || OrganizationId != null)
-            throw new InvalidOperationException($"Oidc:NativeClientId and Oidc:OrganizationId require Oidc:Issuer {ZitadelIssuer}.");
+        if (NativeClientId != null || OrganizationId != null || GoogleProviderId != null)
+            throw new InvalidOperationException(
+                $"Oidc:NativeClientId, Oidc:OrganizationId and Oidc:GoogleProviderId require Oidc:Issuer {ZitadelIssuer}.");
         if (string.IsNullOrWhiteSpace(ClientId) || string.IsNullOrWhiteSpace(Audience)
             || !Uri.TryCreate(Issuer, UriKind.Absolute, out var uri)
             || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query)

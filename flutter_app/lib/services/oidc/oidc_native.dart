@@ -20,7 +20,7 @@ Future<String?> beginOidcLogin(
     discoveryUrl: discoveryUrl,
     serviceConfiguration: service,
     allowInsecureConnections: config.allowInsecureConnections,
-    scopes: scopes,
+    scopes: config.authorizationScope.split(' '),
     additionalParameters: {
       'ui_locales': locale,
       'kc_idp_hint': ?config.keycloakProviderHint,

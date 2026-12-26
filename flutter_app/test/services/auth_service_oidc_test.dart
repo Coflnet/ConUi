@@ -121,6 +121,30 @@ void main() {
     expect(await auth.signIn(), isTrue);
   });
 
+  for (final sent in ['105', null]) {
+    test('Google sign-in with provider ID $sent sets the authorize scope',
+        () async {
+      final auth = AuthService(
+          httpClient: backend(config: {
+            'enabled': true,
+            'issuer': 'https://auth.coflnet.com',
+            'clientId': 'browser',
+            'nativeClientId': 'native',
+            'scope': 'openid org',
+            'googleProviderId': ?sent,
+          }),
+          beginSignIn: (config, _, __) async {
+            expect(
+                config.authorizationScope,
+                sent == null
+                    ? 'openid org'
+                    : 'openid org urn:zitadel:iam:org:idp:id:105');
+            return 'access';
+          });
+      expect(await auth.signIn(identityProvider: 'google'), isTrue);
+    });
+  }
+
   test('web callback completes during initialize even in remembered local mode',
       () async {
     SharedPreferences.setMockInitialValues({'continued_without_account': true});

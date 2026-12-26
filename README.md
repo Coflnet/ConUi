@@ -249,6 +249,7 @@ issuer keeps the Keycloak behaviour. ZITADEL also requires, or startup fails:
 | `Oidc:NativeClientId` | mobile client, redirect `com.coflnet.con:/oauthredirect` |
 | `Oidc:Audience` | numeric project ID |
 | `Oidc:OrganizationId` | numeric organization ID |
+| `Oidc:GoogleProviderId` | optional numeric ID of the Google provider; "Continue with Google" then goes straight to Google |
 
 Remove `Oidc:IssuerMigrationStartedAt` at the same time. Both clients must issue
 JWT access tokens. The API reads name and verified email from UserInfo. ZITADEL

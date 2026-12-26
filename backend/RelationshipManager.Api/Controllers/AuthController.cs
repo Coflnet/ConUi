@@ -40,7 +40,8 @@ public class AuthController : ControllerBase
 
     [HttpGet("config")]
     public SignInConfiguration GetSignInConfiguration() => new(_oidcSettings.Enabled, _oidcSettings.Issuer,
-        _oidcSettings.ClientId, _oidcSettings.NativeClientId, _oidcSettings.Scope);
+        _oidcSettings.ClientId, _oidcSettings.NativeClientId, _oidcSettings.Scope,
+        _oidcSettings.GoogleProviderId);
 
     [HttpPost("oidc")]
     public async Task<ActionResult<TokenContainer>> LoginWithOidc([FromBody] OidcLoginRequest request, CancellationToken cancellationToken)

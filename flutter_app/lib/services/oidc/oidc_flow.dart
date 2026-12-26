@@ -16,10 +16,25 @@ class OidcConfig {
 
   /// Sent by the server only for ZITADEL; null means Keycloak.
   final String? zitadelScope;
+
+  /// ZITADEL only and optional; older servers do not send it.
+  final String? googleProviderId;
   const OidcConfig(this.issuer, this.clientId,
-      {this.createAccount = false, this.identityProvider, this.zitadelScope});
+      {this.createAccount = false,
+      this.identityProvider,
+      this.zitadelScope,
+      this.googleProviderId});
   bool get isZitadel => zitadelScope != null;
   String get scope => zitadelScope ?? 'openid profile email';
+
+  /// For the authorize request only: ZITADEL then redirects to Google itself.
+  String get authorizationScope {
+    final googleId = googleProviderId;
+    if (!isZitadel || identityProvider != 'google' || googleId == null) {
+      return scope;
+    }
+    return '$scope urn:zitadel:iam:org:idp:id:$googleId';
+  }
 
   /// Keycloak's identity provider hint; ZITADEL shows its own choice.
   String? get keycloakProviderHint => isZitadel ? null : identityProvider;
@@ -44,11 +59,13 @@ class OidcConfig {
         issuer.hasQuery ||
         issuer.hasFragment ||
         issuer.toString().endsWith('/') ||
-        !_validClient(clientId, scope)) {
+        !_validClient(clientId, scope) ||
+        !_validProviderId(json['googleProviderId'])) {
       throw const FormatException('Sign-in configuration unavailable');
     }
     return OidcConfig(issuer.toString(), clientId as String,
-        zitadelScope: scope as String?);
+        zitadelScope: scope as String?,
+        googleProviderId: json['googleProviderId'] as String?);
   }
 
   static bool _validClient(Object? clientId, Object? scope) {
@@ -58,6 +75,10 @@ class OidcConfig {
         clientId is String &&
         clientId.isNotEmpty;
   }
+
+  // Digits only, so the value cannot add further scopes.
+  static bool _validProviderId(Object? id) =>
+      id == null || id is String && RegExp(r'^[0-9]+$').hasMatch(id);
 }
 
 class OidcEndpoints {
@@ -146,7 +167,7 @@ class OidcWebFlow {
       'client_id': config.clientId,
       'redirect_uri': redirect,
       'response_type': 'code',
-      'scope': config.scope,
+      'scope': config.authorizationScope,
       'ui_locales': locale,
       'kc_idp_hint': ?config.keycloakProviderHint,
       if (config.createAccount && (config.identityProvider ?? '').isEmpty)

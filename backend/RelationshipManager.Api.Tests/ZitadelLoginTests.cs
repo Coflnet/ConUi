@@ -125,6 +125,19 @@ public class ZitadelLoginTests
         Assert.That(config.GetProperty("nativeClientId").GetString(), Is.EqualTo(NativeClient));
         Assert.That(config.GetProperty("scope").GetString(), Is.EqualTo(
             "openid profile email urn:zitadel:iam:org:id:101 urn:zitadel:iam:org:project:id:102:aud"));
+        Assert.That(config.TryGetProperty("googleProviderId", out _), Is.False);
+    }
+
+    [Test]
+    public async Task Config_ServesTheGoogleProvider_WithoutChangingTheScopes()
+    {
+        using var rsa = RSA.Create(2048);
+        await using var factory = CreateFactory(new ZitadelHandler(rsa));
+        factory.ConfigOverrides["Oidc:GoogleProviderId"] = "105";
+        using var client = await factory.StartAsync();
+        var config = await client.GetFromJsonAsync<JsonElement>("/api/auth/config");
+        Assert.That(config.GetProperty("googleProviderId").GetString(), Is.EqualTo("105"));
+        Assert.That(config.GetProperty("scope").GetString(), Does.Not.Contain("idp"));
     }
 
     [TestCase(BrowserClient)]
@@ -309,12 +322,14 @@ public class ZitadelLoginTests
     public async Task BlankedSignIn_StartsDisabled_DespiteLeftoverZitadelIds(string? blank)
     {
         var config = StartupSettings();
+        config["Oidc:GoogleProviderId"] = "105";
         config["Oidc:Issuer"] = config["Oidc:ClientId"] = config["Oidc:Audience"] = blank;
         await using var app = Build(config);
         var settings = app.Services.GetRequiredService<OidcSettings>();
         Assert.That(settings.Enabled, Is.False);
         Assert.That(settings.NativeClientId, Is.Null);
         Assert.That(settings.OrganizationId, Is.Null);
+        Assert.That(settings.GoogleProviderId, Is.Null);
     }
 
     private static Dictionary<string, string?> StartupSettings() => new(Settings())
@@ -326,6 +341,8 @@ public class ZitadelLoginTests
     private static WebApplication Build(Dictionary<string, string?> config) => RelationshipManagerApp.Build([], builder =>
         builder.Configuration.AddInMemoryCollection(config), environmentName: "Production");
 
+    [TestCase("Oidc:GoogleProviderId", "google")]
+    [TestCase("Oidc:GoogleProviderId", "105 openid")]
     [TestCase("Oidc:Issuer", null)]
     [TestCase("Oidc:ClientId", null)]
     [TestCase("Oidc:NativeClientId", null)]
@@ -343,5 +360,16 @@ public class ZitadelLoginTests
         config[key] = value;
         var error = Assert.Throws<InvalidOperationException>(() => Build(config));
         Assert.That(error!.Message, Does.Contain("Oidc:").Or.Contain("Issuer migration"));
+    }
+
+    [Test]
+    public void GoogleProvider_WithKeycloak_RefusesStartup()
+    {
+        var config = StartupSettings();
+        config["Oidc:Issuer"] = OidcSettings.NewIssuer;
+        config["Oidc:NativeClientId"] = config["Oidc:OrganizationId"] = null;
+        config["Oidc:GoogleProviderId"] = "105";
+        var error = Assert.Throws<InvalidOperationException>(() => Build(config));
+        Assert.That(error!.Message, Does.Contain("Oidc:GoogleProviderId"));
     }
 }
